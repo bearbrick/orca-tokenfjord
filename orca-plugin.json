@@ -2,15 +2,32 @@
   "manifestVersion": 2,
   "id": "tokenfjord",
   "name": "TokenFjord（鲸湾）",
-  "version": "0.4.6",
-  "description": "在本机按项目、Bot、Agent 和模型汇总 Token 用量，估算 API 等效费用（美元）。可用自建文件夹合并查看多个项目和 Bot。",
+  "version": "1.0.0",
+  "description": "Local token usage and estimated API costs by project, bot, agent and model on Windows. 中英双语，支持自定义分组和 DeepSeek Harness。",
+  "author": {"name":"bearbrick"},
+  "repository": "https://github.com/bearbrick/orca-tokenfjord",
+  "license": "MIT",
+  "icon": "docs/icon.png",
+  "cover": {
+    "path": "docs/cover.png",
+    "alt": "TokenFjord whale tail above a seven-day chart of sample token usage and estimated API costs"
+  },
+  "screenshots": [
+    {"path":"docs/overview.png","alt":"Light English dashboard with seven days of token usage, estimated costs and rankings by model and member"},
+    {"path":"docs/overview-zh.png","alt":"深色中文宽版显示每日用量、费用估算、模型和成员排行"},
+    {"path":"docs/sidebar.png","alt":"Chinese sidebar with the agent menu open and English sidebar filtered to DeepSeek Harness"},
+    {"path":"docs/folders.png","alt":"Chinese folder editor for projects and bots alongside English rates with peak and off-peak DeepSeek estimates"}
+  ],
   "engines": {"orca": ">=1.4.321"},
   "execution": "trusted-worker",
   "main": "worker.mjs",
   "capabilities": [{"kind":"workspace:read"},{"kind":"storage:own"}],
   "contributes": {
-    "panels": [{"id":"usage","title":"TokenFjord","entry":"index.html","icon":"bar-chart-3","ui":"html"}],
+    "panels": [{
+      "id":"usage","title":"TokenFjord","entry":"index.html","ui":"html",
+      "icon":{"mode":"fill","path":"M1 2 C3 7 10 4 12 10 C14 4 21 7 23 2 C25 11 14 10 13 15 Q13 16 16 17 Q12 16 10 14 L10 21 A1.5 1.5 0 0 1 7 21 L7 13 C7 11 0 11 1 2 Z M11 16 L14 17.4 V20 A1.5 1.5 0 0 1 11 20 Z M15 17.6 L18 18 V19 A1.5 1.5 0 0 1 15 19 Z"}
+    }],
     "customEditors": [{"id":"dashboard","title":"TokenFjord","extensions":[".tokenfjord"],"priority":"default","entry":"index.html"}],
-    "newFiles": [{"id":"wide","title":"TokenFjord · 宽版","extension":".tokenfjord"}]
+    "newFiles": [{"id":"wide","title":"TokenFjord · Wide / 宽版","extension":".tokenfjord"}]
   }
 }

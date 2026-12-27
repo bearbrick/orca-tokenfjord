@@ -39,10 +39,34 @@ rates('claude-haiku-3',[.25,.03,1.25,.3,.5])
 rates('gemini-4-neon',[3,.15,15])
 rates('gemini-4-hydrogen',[1.5,.075,7.5])
 
+// Current equivalent API rates, not historical account charges. Peak windows
+// fall on the same date in UTC and China. No calendar guesses for other years.
+const holidays=new Map([
+  [2026,[[101,103],[215,223],[404,406],[501,505],[619,621],[925,927],[1001,1007]]],
+  [2027,[[101,103],[205,213],[403,405],[501,505],[609,609],[915,915],[1001,1007]]]
+])
+function dshRate(r){
+  if(r.agent!=='DeepSeek'||!['deepseek-official','deepseek-account'].includes(r.provider)||
+     !Number.isSafeInteger(r.at)||r.write!==0)return
+  const pro=r.model==='deepseek-v4-pro'
+  if(!pro&&!['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(r.model))return
+  const t=new Date(r.at),h=t.getUTCHours(),day=t.getUTCDay(),md=100*(t.getUTCMonth()+1)+t.getUTCDate()
+  if(!Number.isFinite(h))return
+  let peak=day>=1&&day<=5&&(h>=1&&h<4||h>=6&&h<10)
+  if(peak){
+    const calendar=holidays.get(t.getUTCFullYear())
+    if(!calendar)return
+    peak=!calendar.some(([lo,hi])=>md>=lo&&md<=hi)
+  }
+  return {short:pro?(peak?[1.32,.044,3.96]:[.66,.022,1.98]):(peak?[.3,.006,1.2]:[.15,.003,.6]),
+    source:peak?'DeepSeek API · 峰时':'DeepSeek API · 低谷'}
+}
+
 // Exact IDs after removing only documented decorations. Never inherit a price
 // from the start of an arbitrary slug (particularly -pro, -b or -free).
 export function modelKey(r){
   let m=String(r.model).trim().toLowerCase()
+  if(r.agent==='DeepSeek')return dshRate(r)?r.model:null
   const oc=r.agent==='OpenCode'
   if(r.agent==='Codex'||oc&&r.provider==='openai'){
     m=m.replace(/\s*\((?:minimal|low|medium|high|xhigh|auto|none|max|ultra)\)$/,'')
@@ -64,7 +88,7 @@ export function modelKey(r){
 }
 
 export const rateId=r=>JSON.stringify([r.agent,r.provider||'',r.model])
-export const canFill=r=>!!r.model&&r.model!=='模型未知'&&(r.agent!=='OpenCode'||!!r.provider)&&!modelKey(r)
+export const canFill=r=>!!r.model&&r.model!=='模型未知'&&(!['OpenCode','DeepSeek'].includes(r.agent)||!!r.provider)&&!modelKey(r)
 export function validRates(a){
   return Array.isArray(a)&&a.length===4&&a.every(n=>Number.isFinite(n)&&n>=0&&n<=10000&&n===Math.round(n*1000)/1000)&&a[0]>=.001&&a[2]>=.001
 }
@@ -91,7 +115,7 @@ export function quote(r,custom=new Map()){
   if(r.agent==='Codex'&&r.totalOnly)return unknown('缺少可核实的单次用量')
   const cost=r.agent==='OpenCode'?recordCost(r.cost):null
   if(cost!==null)return {nano:Math.round(cost*1e9),unpriced:0,source:'OpenCode · 消息 cost'}
-  const key=modelKey(r),entry=book.get(key)
+  const key=modelKey(r),entry=r.agent==='DeepSeek'?dshRate(r):book.get(key)
   const local=!entry&&canFill(r)&&custom.get(rateId(r))
   if(!entry&&!local)return unknown('无可靠费率')
   const part=r.agent==='Codex'&&r.pricedPart?r.pricedPart:r
@@ -105,6 +129,6 @@ export function quote(r,custom=new Map()){
   const terms=[[part.input-part.cache,input],[part.cache-write,read],[part.output,out],
     [write-hour,five??0],[hour,one??five??0]]
   const nano=wireNano(terms.reduce((sum,[count,rate])=>sum+BigInt(count)*BigInt(rate),0n))
-  const source=local?'本地补价':key?.startsWith('gemini-')?'Google AI Studio':'Orca 1.4.321'
+  const source=local?'本地补价':entry.source??(key?.startsWith('gemini-')?'Google AI Studio':'Orca 1.4.321')
   return {nano,unpriced:r.total-part.total,source,key,chosen,long,limit:entry?.limit||0}
 }

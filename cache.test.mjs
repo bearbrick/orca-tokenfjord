@@ -641,7 +641,7 @@ test('无可信起点时暂停汇总，有效本机证据出现后记住当地�
   assert.deepEqual((await panel(options,store).done()).report.start,start)
 })
 
-test('DeepSeek 只作为 OpenCode 模型，优先消息金额，无内置费率',async t=>{
+test('OpenCode 调用 DeepSeek，优先消息金额，无内置费率',async t=>{
   const {file,run}=setup(t)
   const db=new DatabaseSync(file('.local/share/opencode/opencode.db'))
   try{

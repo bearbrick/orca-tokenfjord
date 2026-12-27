@@ -37,3 +37,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+DeepSeek Harness 0.3.0-rc.3 (MIT)
+https://github.com/deepseek-ai/deepseek-harness
+The public TokenUsage contract, token meter, session format and SQLite
+derivations informed the independent reader in dsh.mjs. No Harness code,
+logos or packages are distributed here.
+API pricing and Chinese holiday calendar references for pricing.mjs:
+https://api-docs.deepseek.com/quick_start/pricing/
+https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm
+https://www.gov.cn/zhengce/content/202611/content_7085101.htm
+
+TokenFjord's whale-tail artwork was generated for this project with
+OpenAI image generation. Screenshots show synthetic usage in the plugin.
+This independent project is not endorsed by Orca or any model provider.

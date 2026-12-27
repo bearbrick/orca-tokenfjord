@@ -9,20 +9,12 @@ import {codex,claude,readLines} from './logs.mjs'
 import {readDB,agy,openCode} from './sql.mjs'
 import {dataRoot,hash,privateDir,pack,unpack,restoreCache,commit} from './cache.mjs'
 
-const agents=['Codex','AGY','Claude','OpenCode']
+import {dshDB,dshLog} from './dsh.mjs'
+import {label,labels} from './labels.mjs'
+
+const agents=['Codex','AGY','Claude','OpenCode','DeepSeek']
 const id=x=>x?hash(x):undefined
-// Keep exact rate IDs for recognised slug shapes. Check credential markers at
-// every separator, including nested routing prefixes and compound identifiers.
-// Anything else is distinct for deduplication, but never a plaintext cache label.
-const sensitive=/(?:^|[^a-z0-9])(?:sk(?:[^a-z0-9]|$)|gh[pousr][_-]|github[_-]pat|glpat|xox[baprs]|eyJ|AIza|AKIA|ASIA[A-Z0-9]{12}|bearer|authorization|api[_.:-]?key|secret|password|credential|(?:access[_.:-]?)?token(?:[^a-z0-9]|$))/i
-const modelSlug=/^[a-z0-9_][\w.[\]-]*(?:\/[a-z0-9_][\w.[\]-]*)?(?::[\w.-]+)?(?:@\d{8})?$/i
-function label(x,provider=false){
-  if(typeof x!=='string'||!x)return provider?'':'模型未知'
-  const valid=provider?/^[\w.-]{1,100}$/.test(x):x.length<=160&&modelSlug.test(x)
-  if(valid&&!sensitive.test(x)&&!x.includes('..')&&!/^[a-z]:/i.test(x))return x
-  return '#'+hash(x)
-}
-const mask={id,path:x=>id(winPath(x)),model:x=>label(x),provider:x=>label(x,true)}
+const mask={id,path:x=>id(winPath(x)),...labels}
 
 // Only stored rate keys may contain an already-masked component. A literal
 // "#..." in a source still goes through label(), so it cannot impersonate one.
@@ -94,7 +86,8 @@ async function databaseStamp(file,metrics){
 }
 const fresh=()=>({events:[],notes:{},parents:[]})
 async function source({agent,file},old,DatabaseSync,metrics){
-  const sql=agent==='AGY'||agent==='OpenCode',zst=file.endsWith('.zst')
+  const dsh=agent==='DeepSeek'
+  const sql=agent==='AGY'||agent==='OpenCode'||dsh&&file.endsWith('.sqlite'),zst=/\.zstd?$/.test(file)
   const before=sql?await databaseStamp(file,metrics):stamp(file)
   if(old&&same(before,old.stamp)){
     metrics.hits++
@@ -102,7 +95,7 @@ async function source({agent,file},old,DatabaseSync,metrics){
     return old
   }
   let data=fresh(),offset=0,digest
-  if(!sql&&!zst){
+  if(!sql&&!zst&&!dsh){
     digest=createHash('sha256')
     if(old&&before[1]===old.stamp[1]&&before[0]>old.stamp[0]){
       const prev=unpack(old.buf)
@@ -124,11 +117,18 @@ async function source({agent,file},old,DatabaseSync,metrics){
   const warn=kind=>{data.notes[kind]=(data.notes[kind]??0)+1}
   if(sql){
     metrics.databases++
-    readDB(DatabaseSync,file,db=>agent==='AGY'?agy(db,path.basename(file,'.db'),emit,warn,mask.model):openCode(db,emit,warn,mask))
+    readDB(DatabaseSync,file,db=>dsh?dshDB(db,emit,warn,mask):agent==='AGY'?agy(db,path.basename(file,'.db'),emit,warn,mask.model):openCode(db,emit,warn,mask))
     if(data.notes['steps 解码失败']||data.notes['gen_metadata 解码失败'])
       throw Object.assign(Error('usage decoding failed'),{code:'BAD_USAGE'})
     if(data.notes['缺表 steps']&&data.notes['缺表 gen_metadata'])throw Error('missing usage tables')
     if(!same(before,await databaseStamp(file,metrics)))throw Error('database changed')
+  }else if(dsh){
+    // Fork boundaries and retry replacement can invalidate an earlier prefix.
+    metrics.logs++
+    if(zst)metrics.archives++
+    metrics.sourceBytes+=before[0]
+    await dshLog(file,emit,warn,mask)
+    if(!same(before,stamp(file)))throw Error('file changed')
   }else{
     metrics.logs++
     if(zst)metrics.archives++
@@ -182,7 +182,10 @@ function materialize(blocks,index,start,at,issues){
     s.sessions=native.size
     s.unmatched=[...index.native.keys()].filter(k=>k.startsWith(agent+'/')&&!native.has(k.slice(agent.length+1))).length
   }
-  return {rows,members:index.members,at,start,stats,issues:[...issues].map(([kind,n])=>({kind,n,examples:[]}))}
+  stats.DeepSeek.failed=issues.get('DeepSeek · 读取失败')??0
+  stats.DeepSeek.files+=stats.DeepSeek.failed
+  const dshLimited=[...issues.keys()].some(k=>k.startsWith('DeepSeek · '))
+  return {rows,members:index.members,at,start,stats,dshLimited,issues:[...issues].map(([kind,n])=>({kind,n,examples:[]}))}
 }
 
 export async function incremental({home=os.homedir(),env=process.env,root=dataRoot(env,home),
@@ -210,13 +213,17 @@ export async function incremental({home=os.homedir(),env=process.env,root=dataRo
     progress({done:i,total:files.length,agent:f.agent})
     const key=hash(f.agent+'/'+f.file)
     const old=force?undefined:prior?.blocks.get(key)
-    const block=await source(f,old,DatabaseSync,metrics)
-    blocks.set(key,block)
+    try{blocks.set(key,await source(f,old,DatabaseSync,metrics))}
+    catch(e){
+      if(f.agent!=='DeepSeek')throw e
+      note('DeepSeek · 读取失败')
+    }
     if(++i%16===0)await pause()
   }
   progress({done:i,total:i,agent:'核对归属'})
   await pause()
   const unchanged=cached&&metrics.hits===blocks.size&&prior.blocks.size===blocks.size&&
+    ![...issues.keys()].some(k=>k.startsWith('DeepSeek'))&&
     [...blocks.keys()].join() === [...prior.blocks.keys()].join()
   const snapshot=unchanged?{...cached,at}:materialize(blocks,index,start,at,issues)
   if(metrics.growing)snapshot.growing=true

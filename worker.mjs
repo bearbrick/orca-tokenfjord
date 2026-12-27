@@ -50,7 +50,7 @@ export function connect(orca,build=incremental) {
   }
   orca.panels.handle('view',async(q={})=>{
     if(q.open||q.refresh||q.rebuild||!snapshot&&!failed) start(q.rebuild===true)
-    const current=snapshot,status={running,progress,failed,decodeFailed,queued,rebuilding,volatile:current?.volatile,growing:current?.growing,limited:current?.limited}
+    const current=snapshot,status={running,progress,failed,decodeFailed,queued,rebuilding,volatile:current?.volatile,growing:current?.growing,limited:current?.limited,dshLimited:current?.dshLimited}
     if(!snapshot) return status
     try {
       const report=query(current,await read(),q,Date.now(),await prices())

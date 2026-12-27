@@ -16,9 +16,9 @@ function vector(u) {
 
 // Keep at most one relevant record in flight. Never collect messages or decompress a file in memory.
 export async function readLines(file, parse, warn, range={}) {
-  if(file.endsWith('.zst')&&!zlib.createZstdDecompress) throw Object.assign(Error(),{code:'Node 不支持 Zstandard'})
+  if(/\.zst(d)?$/.test(file)&&!zlib.createZstdDecompress) throw Object.assign(Error(),{code:'Node 不支持 Zstandard'})
   const input = createReadStream(file,{highWaterMark:512*1024,start:range.start,end:range.end})
-  const stream = file.endsWith('.zst') ? compose(input,zlib.createZstdDecompress({chunkSize:256*1024})) : input
+  const stream = /\.zst(d)?$/.test(file) ? compose(input,zlib.createZstdDecompress({chunkSize:256*1024})) : input
   let chunks=[], size=0, idx=range.idx??0, offset=range.start??0
   function line() {
     ++idx

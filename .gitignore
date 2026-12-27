@@ -4,6 +4,7 @@ coverage/
 *.log
 *.jsonl
 *.jsonl.zst
+*.jsonl.zstd
 *.db
 *.db-*
 *.sqlite*

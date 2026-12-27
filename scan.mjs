@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import {setImmediate as pause} from 'node:timers/promises'
+import {labels} from './labels.mjs'
+import {dshDB,dshLog} from './dsh.mjs'
 import {dataRoot} from './cache.mjs'
 import {recordCost} from './pricing.mjs'
 import {loadIndex} from './identity.mjs'
@@ -10,9 +12,9 @@ import {readDB,agy,openCode,sameCounts,mergeAGY} from './sql.mjs'
 
 export function discover(home,root,env,warn) {
   const seen=new Set(),files=[]
-  function list(dir) {
+  function list(dir,dsh=false) {
     try {return fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))}
-    catch(e){ if(e.code!=='ENOENT') warn('目录读取失败'); return [] }
+    catch(e){ if(e.code!=='ENOENT') warn(dsh?'DeepSeek · 目录不可读':'目录读取失败'); return [] }
   }
   function visit(agent,dir,re,recursive=true) {
     try {
@@ -35,6 +37,26 @@ export function discover(home,root,env,warn) {
     visit('AGY',path.join(p,'conversations'),/^[\da-f-]{36}\.db$/i,false)
   for(const p of [path.join(home,'.claude'),env.CLAUDE_CONFIG_DIR].filter(Boolean))
     visit('Claude',path.join(p,'projects'),/\.jsonl$/)
+  const dsh=path.join(path.isAbsolute(env.DSH_HOME||'')?env.DSH_HOME:path.join(home,'.dsh'),'sessions')
+  for(const project of list(dsh,true)){
+    if(!project.isDirectory())continue
+    const dir=path.join(dsh,project.name)
+    if(project.name==='.segments'){
+      if(list(dir,true).some(f=>f.isFile()&&f.name==='sessions.sqlite'))
+        files.push({agent:'DeepSeek',file:path.join(dir,'sessions.sqlite')})
+      continue
+    }
+    for(const session of list(dir,true))if(session.isDirectory()){
+      const base=path.join(dir,session.name)
+      const logs=list(base,true).filter(f=>f.isFile()&&/^session(?:\.v[0-9]+)?\.jsonl(?:\.zstd)?$/.test(f.name))
+      const supported=logs.filter(f=>/^session\.v4\./.test(f.name))
+      if(logs.length&&(!supported.length||logs.some(f=>Number(f.name.split('.')[1].slice(1))>4))){
+        warn('DeepSeek · 不支持的会话版本')
+        continue
+      }
+      for(const f of supported)files.push({agent:'DeepSeek',file:path.join(base,f.name)})
+    }
+  }
   const odir=path.join(env.XDG_DATA_HOME||path.join(home,'.local/share'),'opencode')
   visit('OpenCode',odir,/^opencode.*\.db$/i,false)
   for(const slot of slots('managed-data-accounts/opencode'))
@@ -102,6 +124,8 @@ export function ledger(warn) {
       ids.set(id,merged)
       return
     }
+    if(old&&r.agent==='DeepSeek'&&(r.at!==old.at||r.write!==old.write||r.provider!==old.provider))
+      return block(r,'结算冲突，隔离')
     if(old) {
       if(sameCounts(old,r)&&old.model===r.model&&old.sid===r.sid) {
         if(old.at!==r.at) warn('重复事件时间差异，保留最早',r)
@@ -164,7 +188,7 @@ export function ledger(warn) {
       for(const r of ids.values()){
         seenSessions[r.agent].add(r.sid)
         const {owner,wt}=index.resolve(r)
-        if(!owner)continue
+        if(!owner){if(r.agent==='DeepSeek')warn('无唯一归属',r);continue}
         const {key,agent,sid,at,model,provider,total,input,output,cache,reason,
           write,hour,priceConflict,totalOnly,pricedPart,cost}=r
         rows.push({key,agent,sid,at,day:localDay(at),owner,wt,model,provider,total,
@@ -198,7 +222,7 @@ export async function scan({home=os.homedir(),env=process.env,root=dataRoot(env,
   try {({DatabaseSync}=await import('node:sqlite'))} catch {warn('此版本 Node 不支持 SQLite')}
   const index=provided??await loadIndex(DatabaseSync,root,host,warn)
   const files=discover(home,root,env,warn),set=ledger(warn)
-  for(const agent of ['Codex','AGY','Claude','OpenCode']){
+  for(const agent of ['Codex','AGY','Claude','OpenCode','DeepSeek']){
     stats[agent]={files:files.filter(x=>x.agent===agent).length,failed:0}
     if(!stats[agent].files) warn(agent+' 未发现数据文件')
   }
@@ -213,6 +237,10 @@ export async function scan({home=os.homedir(),env=process.env,root=dataRoot(env,
     try {
       info.bytes=fs.statSync(file).size
       if(agent==='Codex'||agent==='Claude') await readLines(file,(agent==='Codex'?codex:claude)(emit,report),report)
+      else if(agent==='DeepSeek'){
+        if(file.endsWith('.sqlite'))readDB(DatabaseSync,file,db=>dshDB(db,emit,report,labels))
+        else await dshLog(file,emit,report,labels)
+      }
       else readDB(DatabaseSync,file,db=>agent==='AGY'?agy(db,path.basename(file,'.db'),emit,report):openCode(db,emit,report))
     } catch(e) {
       stats[agent].failed++

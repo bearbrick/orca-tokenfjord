@@ -8,9 +8,10 @@
 </head>
 <body>
 <main>
-<header><div><h1>TokenFjord · 鲸湾</h1><small id="updated">正在连接本机计量源…</small></div>
-<div class="tools"><button id="refresh">↻ 刷新</button><button id="more" aria-label="更多刷新选项" title="全量重建选项">⋯</button><button id="manage">管理分组</button><button class="primary" id="create">＋ 新建文件夹</button></div></header>
-<small id="narrow">从标签栏「+」打开「TokenFjord · 宽版」</small>
+<header><div class="brand"><img src="docs/icon.png" width="46" height="46" alt=""><div><h1>TokenFjord · 鲸湾</h1><small id="updated">正在连接本机计量源…</small></div></div>
+<div class="tools"><select id="language" aria-label="界面语言"><option value="auto">自动</option><option lang="zh-CN" value="zh">中文</option><option lang="en" value="en">English</option></select><button id="refresh">↻ 刷新</button><button id="more" aria-label="更多刷新选项" title="全量重建选项">⋯</button><button id="manage">管理分组</button><button class="primary" id="create">＋ 新建文件夹</button></div></header>
+<small id="narrow">从标签栏「+」打开「TokenFjord · Wide / 宽版」</small>
+<small id="languageError" role="alert"></small>
 <div id="status" role="status"></div>
 <section id="filters" hidden>
 <div class="tools">
@@ -20,6 +21,7 @@
 </div>
 <div class="tools"><div id="ranges"></div><span id="dates" hidden><input type="date" aria-label="起始日" id="from"> 至 <input type="date" aria-label="结束日" id="to"></span><button id="reset">重置</button></div>
 </section>
+<details id="sources" hidden><summary></summary><div></div></details>
 <div id="content"></div>
 </main>
 <dialog id="rebuildDialog" aria-labelledby="rebuildTitle">
@@ -27,7 +29,7 @@
 <p>将重新读取本机全部计量文件，可能耗时较长。分组、补价和统计起点保持不变。</p>
 <div class="line"><button autofocus id="cancelBuild">取消</button><button id="rebuild">全量重建</button></div>
 </dialog>
-<dialog id="editor"><form id="form">
+<dialog id="editor" aria-labelledby="dialogTitle"><form id="form" novalidate>
 <div class="line"><h2 id="dialogTitle">管理分组</h2><button type="button" id="close" aria-label="关闭">×</button></div>
 <select id="choose" aria-label="要管理的文件夹"></select>
 <label>名称<input id="name" required maxlength="40" placeholder="文件夹名称"></label>
@@ -41,9 +43,9 @@
 <div class="line"><h2 id="sheetTitle"></h2><button id="dismiss" aria-label="关闭">×</button></div>
 <div id="sheetBody"></div>
 </dialog>
-<dialog id="rateDialog">
-<form id="rateForm">
-<div class="line"><h2>本地补价</h2><button id="cancelRate" type="button" aria-label="关闭">×</button></div>
+<dialog id="rateDialog" aria-labelledby="rateTitle">
+<form id="rateForm" novalidate>
+<div class="line"><h2 id="rateTitle">本地补价</h2><button id="cancelRate" type="button" aria-label="关闭">×</button></div>
 <b id="rateModel"></b><small>USD / 百万 Token · 固定价，仅补此来源及型号的缺价事件。输入和输出须为正数，最多三位小数。</small>
 <small id="reference"></small>
 <div id="fields"></div>
@@ -51,6 +53,7 @@
 <div class="line"><button id="clearRate" type="button">清除补价</button><button id="saveRate" class="primary">保存费率</button></div>
 </form>
 </dialog>
+<script src="locale.js"></script>
 <script src="view.js"></script>
 </body>
 </html>

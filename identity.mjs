@@ -1,7 +1,7 @@
 import path from 'node:path'
 import {readDB} from './sql.mjs'
 
-const labels={codex:'Codex',antigravity:'AGY',opencode:'OpenCode',opencode2:'OpenCode',claude:'Claude'}
+const labels={dsh:'DeepSeek',codex:'Codex',antigravity:'AGY',opencode:'OpenCode',opencode2:'OpenCode',claude:'Claude'}
 export const identity=(type,id,host='local')=>JSON.stringify([host,type,id])
 export function winPath(value) {
   if(typeof value!=='string'||!value||value.includes('\0')) return ''
@@ -197,8 +197,9 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     direct.set(k,all.every(t=>a.owner===t.owner&&a.wt===t.wt)?a:
       {owner:null,wt:all.every(t=>t.wt),why:'原生会话映射冲突'})
   }
+  const fallback=(r,root)=>r.agent==='DeepSeek'?{owner:null,wt:false,why:'缺少本机原生会话映射'}:byPath(r,root)
   function resolve(r){
-    return direct.get(r.agent+'/'+r.sid)??byPath(r,winPath(r.cwd))
+    return direct.get(r.agent+'/'+r.sid)??fallback(r,winPath(r.cwd))
   }
   function masked(hash){
     const lookup=new Map(),roots=new Map()
@@ -209,7 +210,7 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     for(const root of union(paths.keys(),treePaths,folderPaths,unknownRoots,otherPaths))
       if(root)roots.set(hash(root),root)
     return {members:[...members.values()],native:lookup,resolve:r=>
-      lookup.get(r.agent+'/'+r.sid)??byPath(r,r.cwd?(roots.get(r.cwd)??'<unknown>'):'')}
+      lookup.get(r.agent+'/'+r.sid)??fallback(r,r.cwd?(roots.get(r.cwd)??'<unknown>'):'')}
   }
   function byPath(r,root){
     const choices=paths.get(root)

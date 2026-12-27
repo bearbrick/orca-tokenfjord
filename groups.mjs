@@ -164,9 +164,10 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
     check.members.set(person,(check.members.get(person)||0)+r.total)
     if(scope!=='all'&&scope!==person&&scope!==folder) continue
     const id=rateId(r),line=JSON.stringify([id,price.source,price.long])
+    const builtInDsh=r.agent==='DeepSeek'&&price.key
     if(!pricing.has(line))pricing.set(line,{id,agent:r.agent,provider:r.provider,model:r.model,
-      saved:custom.has(id)&&price.source!=='OpenCode · 消息 cost',
-      editable:(custom.has(id)||canFill(r)&&!r.priceConflict)&&price.source!=='OpenCode · 消息 cost',
+      saved:custom.has(id)&&!builtInDsh&&price.source!=='OpenCode · 消息 cost',
+      editable:!builtInDsh&&(custom.has(id)||canFill(r)&&!r.priceConflict)&&price.source!=='OpenCode · 消息 cost',
       ...price,nano:0n,unpriced:0,total:0,n:0})
     const summary=pricing.get(line)
     summary.nano+=BigInt(price.nano);summary.unpriced+=price.unpriced;summary.total+=r.total;summary.n++
