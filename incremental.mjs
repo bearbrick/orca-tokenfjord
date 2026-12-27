@@ -198,7 +198,8 @@ export async function incremental({home=os.homedir(),env=process.env,root=dataRo
     headers:0,walBytes:0,databases:0,growing:0})
   const {DatabaseSync}=await import('node:sqlite')
   const issues=new Map(),note=kind=>{
-    if(/无法读取|目录读取失败|目录不可达/.test(kind))throw Error('incomplete index')
+    // Abort before comparing block sets: an unreadable directory is not an empty one.
+    if(/无法读取|目录读取失败|目录不可达|目录不可读/.test(kind))throw Error('incomplete index')
     issues.set(kind,(issues.get(kind)??0)+1)
   }
   const at=Date.now()
@@ -244,6 +245,8 @@ export async function incremental({home=os.homedir(),env=process.env,root=dataRo
   const snapshot=warmHit?{...cached,at}:materialize(blocks,index(),start,at,issues)
   if(metrics.growing)snapshot.growing=true
   if(snapshot.issues.some(i=>/接口不可用|清单截断/.test(i.kind)))snapshot.limited=true
+  // Keep the last complete disk and resident indexes when a source cannot be read.
+  if(snapshot.stats.DeepSeek.failed)return snapshot
   if(!unchanged)try{commit(dir,blocks,at)}catch{snapshot.volatile=true}
   if(resident){
     const prior=snapshot.volatile||snapshot.growing?null:{blocks,at}

@@ -27,15 +27,17 @@ function compact(n,zh){
 export function watchToday(orca,refresh,tracking){
   let timer,stopped=false,day=localDay(Date.now()),tz=zone(),due=Infinity,failures=0
   let scanZone=tz,sample,problem=false,auto=Intl.DateTimeFormat().resolvedOptions().locale
-  let revision=0,last,sending=Promise.resolve()
+  let revision=0,last,sending=Promise.resolve(),retry=false
   function draw(){
     if(stopped)return
+    retry=false
     const id=++revision
     sending=sending.then(async()=>{
       if(stopped||id!==revision)return
       let mode,choice
       try{[mode,choice]=await Promise.all([orca.storage.get('language.v1'),tracking()])}catch{}
       if(stopped||id!==revision)return
+      if(!choice)retry=true
       const zh=mode==='zh'||mode!=='en'&&/^zh(-|$)/i.test(auto)
       const locale=zh?'zh-CN':'en-US'
       const pending=zh?'待定':'Pending'
@@ -58,7 +60,12 @@ export function watchToday(orca,refresh,tracking){
       if(last===tooltip)return
       await orca.host.call('statusBar.update',{id:'today',text,tooltip})
       last=tooltip
-    }).catch(()=>{}) // Status availability must never gate a scan or panel response.
+    }).catch(()=>{
+      // A rejected send may have reached the host. Recompute on the next
+      // clock check unless a newer draw is already queued. Never replay text.
+      last=undefined
+      if(!stopped&&id===revision)retry=true
+    })
   }
   function schedule(){
     if(stopped)return
@@ -76,7 +83,7 @@ export function watchToday(orca,refresh,tracking){
       day=next;tz=currentZone;sample=null
       draw()
       if(!failures)due=now
-    }
+    }else if(retry)draw()
     if(now>=due){due=Infinity;refresh()}
     schedule()
   }
@@ -103,6 +110,13 @@ export function watchToday(orca,refresh,tracking){
       draw()
       schedule()
     },
-    stop(){stopped=true;clearTimeout(timer);if(typeof off==='function')off()}
+    stop(){
+      if(stopped)return
+      stopped=true
+      retry=false
+      clearTimeout(timer)
+      if(typeof off==='function')off()
+      else off?.dispose?.()
+    }
   }
 }

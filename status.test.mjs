@@ -14,7 +14,7 @@ function sample(n,at=Date.now()){
     rows:n?[row('a',n-1),row('b',1),row(null,77),row('missing',99),row('a',500,firstDay(at).at-1)]:[]}
 }
 
-function harness(t,now=new Date(2025,2,9,12).getTime()){
+function harness(t,now=new Date(2025,2,9,12).getTime(),disposable=false){
   const time=t.mock.timers
   time.enable({apis:['Date','setTimeout'],now})
   const handlers={},updates=[],runs=[],posts=[],store=new Map([['language.v1','en']])
@@ -24,11 +24,15 @@ function harness(t,now=new Date(2025,2,9,12).getTime()){
     return {ok:true}
   }}
   const storage={get:k=>store.get(k),set:(key,v)=>{store.set(key,v);onChange?.({key})},
-    onDidChange:f=>{onChange=f;return ()=>{onChange=null}}}
+    onDidChange:f=>{
+      onChange=f
+      const dispose=()=>{onChange=null;storage.disposed=(storage.disposed||0)+1}
+      return disposable?{dispose}:dispose
+    }}
   const stop=connect({host,storage,panels:{handle:(k,v)=>handlers[k]=v,post:(...args)=>posts.push(args)}},
     opts=>new Promise((resolve,reject)=>runs.push({...opts,resolve,reject})))
   t.after(stop)
-  return {...handlers,updates,runs,posts,storage,host,stop,time,last:()=>updates.at(-1),
+  return {...handlers,updates,runs,posts,storage,store,host,stop,time,last:()=>updates.at(-1),
     tick:async ms=>{time.tick(ms);await flush()},
     done:async s=>{runs.at(-1).resolve(s);await flush()}}
 }
@@ -132,6 +136,89 @@ for(const month of [2,10]){
     assert.ok(h.last().tooltip.includes(localDay(start)))
   })
 }
+
+function rejectOnce(h){
+  const send=h.host.call
+  h.host.call=async(...args)=>{
+    h.host.call=send
+    throw Error('temporary status failure')
+  }
+}
+
+test('retry a missed expiry while automatic scans are paused, without rescanning',async t=>{
+  const h=harness(t)
+  for(let i=0;i<3;i++){
+    if(i)await h.view({refresh:true})
+    await h.done({...sample(32),volatile:true})
+  }
+  assert.equal(h.last().text,'Today 32 tokens')
+  assert.match(h.last().tooltip,/paused/)
+  rejectOnce(h)
+  await h.tick(10*minute)
+  assert.equal(h.last().text,'Today 32 tokens')
+  await h.tick(30000)
+  assert.equal(h.last().text,'Today Pending')
+  await h.tick(15*minute)
+  assert.equal(h.runs.length,3)
+})
+
+test('retry a rejected start change from current storage, then stop retrying',async t=>{
+  const h=harness(t)
+  await h.done(sample(32))
+  rejectOnce(h)
+  assert.ok((await h.tracking({mode:'custom',day:'2025-03-10',rev:0})).ok)
+  await flush()
+  assert.equal(h.last().text,'Today 32 tokens')
+  await h.tick(30000)
+  assert.equal(h.last().text,'Today 0 tokens')
+  const n=h.updates.length
+  await h.tick(30000)
+  assert.equal(h.updates.length,n)
+  assert.equal(h.runs.length,1)
+})
+
+test('a retry reads the latest language and start, late failures do not replay stale values',async t=>{
+  const h=harness(t)
+  await h.done(sample(32))
+  rejectOnce(h)
+  await h.tracking({mode:'custom',day:'2025-03-10',rev:0})
+  await flush()
+  h.store.set('language.v1','zh')
+  h.store.set('tracking.v1',{rev:2,mode:'all'})
+  await h.tick(30000)
+  assert.equal(h.last().text,'今日 32 Token')
+  assert.match(h.last().tooltip,/全部历史记录/)
+  const send=h.host.call
+  let reject
+  h.host.call=()=>new Promise((_,fail)=>{reject=fail})
+  h.storage.set('language.v1','en')
+  await flush()
+  await h.tracking({mode:'custom',day:'2025-03-10',rev:2})
+  h.host.call=send
+  reject(Error('late rejection'))
+  await flush()
+  assert.equal(h.last().text,'Today 0 tokens')
+  const count=h.updates.length
+  await h.tick(30000)
+  assert.deepEqual([h.updates.length,h.runs.length],[count,1])
+})
+
+test('stop releases the Disposable and cancels queued rebuilds, updates and timers',async t=>{
+  const h=harness(t,Date.now(),true)
+  await h.done(sample(32))
+  await h.view({refresh:true})
+  await h.view({rebuild:true})
+  rejectOnce(h)
+  h.storage.set('language.v1','zh')
+  await flush()
+  const n=h.updates.length,posts=h.posts.length
+  h.stop()
+  h.stop()
+  h.storage.set('language.v1','en')
+  await h.done(sample(99))
+  await h.tick(20*minute)
+  assert.deepEqual([h.storage.disposed,h.runs.length,h.updates.length,h.posts.length],[1,2,n,posts])
+})
 
 test('one scan at a time, one queued rebuild, stale timeout and bounded automatic retries',async t=>{
   const h=harness(t)

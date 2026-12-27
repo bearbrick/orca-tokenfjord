@@ -284,6 +284,89 @@ test('dsh · ACP handle projection, one local owner only, across projects and bo
   assert.equal((await check(sessions.filter(s=>s.host==='remote'))).rows.length,0)
 })
 
+for(const expected of [189,160]){
+  test('worker · unreadable dsh directory pauses '+expected+' tokens and keeps the last good snapshot',async t=>{
+    const {home,base,put,run,options,file:log}=setup(t)
+    const now=new Date(2025,2,9,12).getTime()
+    t.mock.timers.enable({apis:['Date'],now})
+    put(msg(0,now))
+    const other=path.join(home,'.claude/projects')
+    if(expected===189){
+      fs.mkdirSync(other,{recursive:true})
+      fs.writeFileSync(path.join(other,'sample.jsonl'),line({type:'assistant',sessionId:'other',cwd,
+        timestamp:new Date(now).toISOString(),message:{id:'one',model:'demo',usage:{input_tokens:27,output_tokens:2}}}))
+    }
+    let denied
+    const list=fs.readdirSync
+    t.mock.method(fs,'readdirSync',(dir,...args)=>{
+      if(dir===denied)throw Object.assign(Error('denied'),{code:'EACCES'})
+      return list(dir,...args)
+    })
+    const stat=fs.statSync
+    t.mock.method(fs,'statSync',(file,...args)=>{
+      if(file===denied)throw Object.assign(Error('denied'),{code:'EACCES'})
+      return stat(file,...args)
+    })
+    const api={},updates=[],storage=new Map([['language.v1','en'],['localSince.v1',firstDay(now)]])
+    const stop=connect({panels:{handle:(k,f)=>api[k]=f},storage,host:{call:async(k,v)=>updates.push(v.text)}},run)
+    t.after(stop)
+    async function read(refresh=false){
+      let v=await api.view({range:7,refresh})
+      for(let i=0;v.running&&i<300;i++){
+        await new Promise(resolve=>setTimeout(resolve,5))
+        v=await api.view({range:7})
+      }
+      assert.equal(v.running,false)
+      await new Promise(resolve=>setImmediate(resolve))
+      return v
+    }
+    const first=await read()
+    assert.equal(first.report.total.total,expected)
+    assert.equal(updates.at(-1),'Today '+expected+' tokens')
+    const file=path.join(options.dir,'usage-v1.bin'),bytes=fs.readFileSync(file)
+    let lastGood=now
+    for(const target of expected===189?[base,other,log()]:[base]){
+      denied=target
+      t.mock.timers.tick(1000)
+      for(let i=0;i<2;i++){
+        const v=await read(true)
+        assert.equal(updates.at(-1),'Today Pending')
+        assert.ok(v.failed)
+        assert.equal(v.at,lastGood)
+        assert.equal(v.report.total.total,expected)
+        assert.deepEqual(fs.readFileSync(file),bytes)
+      }
+      denied=null
+      const recovered=await read(true)
+      assert.equal(recovered.failed,false)
+      lastGood+=1000
+      assert.equal(recovered.at,lastGood)
+      assert.equal(recovered.report.total.total,expected)
+      assert.equal(updates.at(-1),'Today '+expected+' tokens')
+    }
+  })
+}
+
+test('resident cache · a missing or unattributed source is distinct from an inaccessible directory',async t=>{
+  const {base,run,put}=setup(t)
+  const opts={resident:{},background:true,index:resolveIndex({projects,workspaces})}
+  const empty=await run(opts)
+  assert.equal(empty.rows.length,0)
+  const list=fs.readdirSync
+  const denied=t.mock.method(fs,'readdirSync',(dir,...args)=>{
+    if(dir===base)throw Object.assign(Error('denied'),{code:'EACCES'})
+    return list(dir,...args)
+  })
+  await assert.rejects(run(opts),/incomplete index/)
+  denied.mock.restore()
+  assert.equal((await run(opts)).rows,empty.rows)
+  put(msg(0))
+  const unmatched=await run(opts)
+  assert.equal(unmatched.rows.length,0)
+  assert.ok(unmatched.dshLimited)
+  assert.equal(unmatched.stats.DeepSeek.failed,0)
+})
+
 test('dsh · unsupported generation or damaged archive surfaces a gap without losing unrelated usage',async t=>{
   const {file,put,run}=setup(t)
   put(msg(0))

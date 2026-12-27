@@ -12,7 +12,7 @@ const jsonReply=value=>JSON.parse(JSON.stringify(value))
 
 export function connect(orca,build=incremental) {
   let snapshot, running=false, progress,failed=false, writes=Promise.resolve()
-  let queued=false,rebuilding=false,decodeFailed=false
+  let queued=false,rebuilding=false,decodeFailed=false,stopped=false
   const read=async()=>restore(await orca.storage.get('folders.v1')).state
   async function prices(){
     const {rev,list}=settings(await orca.storage.get('prices.v1'))
@@ -35,10 +35,14 @@ export function connect(orca,build=incremental) {
     return {rev:0,mode:'orca',invalid:true}
   }
   function notify(payload={}){
+    if(stopped)return
     try{orca.panels.post?.('usageChanged',payload)}catch{}
   }
   async function publish(s,fresh){
+    if(stopped)return
+    if(snapshot&&Object.values(s.stats||{}).some(x=>x.failed>0))throw Error('incomplete scan')
     const saved=await orca.storage.get('localSince.v1')
+    if(stopped)return
     const check=firstDay(saved?.at)
     if(check&&check.at===saved.at&&check.day===saved.day) s={...s,start:saved}
     else if(fresh&&s.start&&!saved){
@@ -50,6 +54,7 @@ export function connect(orca,build=incremental) {
   let bar
   const resident={}
   function start(force=false,background=false) {
+    if(stopped)return
     if(running){
       // One outstanding confirmation upgrades the next pass, never the pass in flight.
       if(force&&!rebuilding&&!queued){queued=true;notify()}
@@ -62,12 +67,17 @@ export function connect(orca,build=incremental) {
     decodeFailed=failed=false
     progress={done:0,total:0,agent:'会话索引'}
     if(snapshot&&!background)notify()
-    build({host:orca.host,progress:p=>{progress=p},force,background,resident:bar?resident:undefined,
+    build({host:orca.host,force,background,resident:bar?resident:undefined,
+      progress:p=>{
+        if(stopped)throw Error('worker stopped')
+        progress=p
+      },
       warm:snapshot?undefined:async s=>{await publish(s,false);notify()}
     }).then(s=>publish(s,true))
       .catch(e=>{failed=true;decodeFailed=e?.code==='BAD_USAGE'})
       .finally(()=>{
         running=rebuilding=false
+        if(stopped)return
         bar?.finish(snapshot,failed)
         if(queued){queued=false;start(true)}
         else if(!background||wasFailed!==failed||snapshot?.rows!==previous?.rows||snapshot?.start?.day!==previous?.start?.day)notify()
@@ -135,9 +145,13 @@ export function connect(orca,build=incremental) {
     bar=watchToday(orca,()=>start(false,true),tracking)
     start(false,true)
   }
-  return ()=>bar?.stop()
+  return ()=>{
+    stopped=true
+    queued=false
+    bar?.stop()
+  }
 }
 
 let stop
 export default function activate(orca){stop=connect(orca)}
-export function deactivate(){stop?.()}
+export function deactivate(){stop?.();stop=undefined}
