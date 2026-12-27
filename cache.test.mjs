@@ -676,6 +676,33 @@ test('无可信起点时暂停汇总，有效本机证据出现后记住当地�
   assert.deepEqual((await panel(options,store).done()).report.start,start)
 })
 
+test('常驻检查复用已归属快照和压缩块，归属变化重算，追加和重建才写缓存',async t=>{
+  const {log,run,target}=setup(t)
+  const resident={},task={resident,background:true}
+  fs.writeFileSync(log,meta()+turn()+event(10))
+  const sync=t.mock.method(fs,'fsyncSync')
+  const first=await run(task)
+  assert.equal(sync.mock.callCount(),1)
+  const same=await run(task)
+  assert.equal(same.metrics.sourceBytes,0)
+  assert.equal(same.rows,first.rows)
+  const other=await run({...task,index:owner('Q')})
+  assert.notEqual(other.rows[0].owner,same.rows[0].owner)
+  assert.equal(sync.mock.callCount(),1)
+  fs.appendFileSync(log,event(30,2,20))
+  const next=await run(task)
+  assert.equal(next.metrics.appended,1)
+  assert.equal(total(next),32)
+  assert.equal(sync.mock.callCount(),2)
+  const forced=await run({...task,force:true})
+  assert.equal(forced.metrics.hits,0)
+  assert.equal(total(forced),32)
+  assert.equal(sync.mock.callCount(),3)
+  fs.writeFileSync(target,'invalid')
+  assert.equal(total(await run({resident})),32)
+  assert.equal(sync.mock.callCount(),4)
+})
+
 test('统计起点只筛选差分，跨午夜追加、缓存重开、重建和切回首次日一致',async t=>{
   const {options,log,file,target}=setup(t)
   const at=new Date(2024,2,1).getTime()

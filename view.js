@@ -438,8 +438,9 @@ async function load(refresh=false,open=false,rebuild=false){
   const id=++seq
   disabled(true)
   try {
-    const data=await request('view',{...q,refresh,open,rebuild})
+    const data=await request('view',{...q,refresh,open,rebuild,hostLocale:open?(window.orca.locale||navigator.language):undefined})
     if(id!==seq) return
+    $('version').textContent=data.version?'v'+data.version:''
     if(data.error) throw Error(data.error)
     const p=data.progress
     $('updated').textContent=data.at?tr("数据截至 ")+new Date(data.at).toLocaleString(locale)+' · '+coverage(data):tr("离线扫描 · 不读取云端用量")

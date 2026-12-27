@@ -129,6 +129,13 @@ function item(map,k){
 }
 function pack({sids,...b}){return {...b,nano:wireNano(b.nano),sessions:sids.size}}
 const rank=m=>Array.from(m.values(),pack).sort((a,b)=>b.total-a.total)
+export function trackingStart(candidate,tracking){
+  const start=Number.isSafeInteger(candidate?.at)&&candidate.at>=Date.UTC(2020,0)&&candidate.at<=Date.now()&&
+    localDay(candidate.at)===candidate.day&&new Date(candidate.at).setHours(0,0,0,0)===candidate.at?candidate:null
+  const floor=tracking.mode==='all'?'':tracking.mode==='custom'?tracking.day:start?.day
+  return {start,floor}
+}
+
 export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]},tracking={mode:'orca',rev:0}){
   const custom=new Map(prices.list.map(x=>[x.id,x.rates])),pricing=new Map()
   const {state,owners,duplicates,canonical,pending,candidates}=restore(stored,snapshot.members)
@@ -136,10 +143,7 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
   const folders=new Map(),agents=new Map(),models=new Map(),people=new Map(),days=new Map(),matrix=new Map()
   const checks=new Map(),byPerson=new Map(),global=bucket('global'),selected=bucket('selected')
   const [requestedFrom,to]=bounds(q,now), available=new Map(),detail=[]
-  const candidate=snapshot.start
-  const start=Number.isSafeInteger(candidate?.at)&&candidate.at>=Date.UTC(2020,0)&&candidate.at<=Date.now()&&
-    localDay(candidate.at)===candidate.day&&new Date(candidate.at).setHours(0,0,0,0)===candidate.at?candidate:null
-  const floor=tracking.mode==='all'?'':tracking.mode==='custom'?tracking.day:start?.day
+  const {start,floor}=trackingStart(snapshot.start,tracking)
   const paused=floor==null
   const from=floor>requestedFrom?floor:requestedFrom
   let unknownTime=0

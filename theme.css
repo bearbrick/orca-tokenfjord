@@ -157,6 +157,10 @@ form label input{flex:1}
 
 .brand{display:flex;align-items:center;gap:12px;max-width:100%}
 .brand img{flex:none}
+.heading{min-width:0;flex:1}
+.title{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 9px}
+#version{font-size:11px;white-space:nowrap;letter-spacing:.2px}
+@media(max-width:630px){.brand{width:100%}#version{margin-left:auto}}
 #languageToggle{flex:none;width:90px}
 #languageError,#rateError{color:var(--tip)}
 #tracking{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}

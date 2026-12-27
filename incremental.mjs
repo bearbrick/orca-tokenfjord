@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {setImmediate as pause} from 'node:timers/promises'
-import {loadIndex,winPath} from './identity.mjs'
-import {discover,ledger,readStart} from './scan.mjs'
+import {loadData,resolveIndex,winPath} from './identity.mjs'
+import {discover,ledger,readStart,localDay} from './scan.mjs'
 import {codex,claude,readLines} from './logs.mjs'
 import {readDB,agy,openCode} from './sql.mjs'
 import {dataRoot,hash,privateDir,pack,unpack,restoreCache,commit} from './cache.mjs'
@@ -192,7 +192,7 @@ function materialize(blocks,index,start,at,issues){
 }
 
 export async function incremental({home=os.homedir(),env=process.env,root=dataRoot(env,home),
-  dir=privateDir(env,root),index:provided,host,progress=()=>{},warm,force=false,metrics={}}={}){
+  dir=privateDir(env,root),index:provided,host,progress=()=>{},warm,force=false,metrics={},resident,background=false}={}){
   if(!root)throw Error('invalid Orca data directory')
   Object.assign(metrics,{hits:0,logs:0,archives:0,archiveHits:0,appended:0,proofBytes:0,sourceBytes:0,
     headers:0,walBytes:0,databases:0,growing:0})
@@ -202,15 +202,19 @@ export async function incremental({home=os.homedir(),env=process.env,root=dataRo
     issues.set(kind,(issues.get(kind)??0)+1)
   }
   const at=Date.now()
-  const index=(provided??await loadIndex(DatabaseSync,root,host,note)).masked(hash)
+  const data=provided?null:await loadData(DatabaseSync,root,host,note)
+  let mapped
+  const index=()=>mapped??=(provided??resolveIndex(data)).masked(hash)
   const start=readStart(root)
+  // Keep one verified set of compressed blocks in this worker. Explicit
+  // refreshes still read the disk envelope so they can repair a damaged cache.
   let prior,cached
   try{
-    prior=restoreCache(dir)
+    prior=background&&resident?.dir===dir&&resident?.prior||restoreCache(dir)
     // Don't publish an obsolete pre-merged snapshot even briefly. Other agents'
     // blocks can still be reused when the DeepSeek sources are re-read.
     if(warm&&prior&&![...prior.blocks.values()].some(b=>b.agent==='DeepSeek'&&b.stamp.at(-1)!==dshFormat))
-      cached=materialize(prior.blocks,index,start,prior.at,new Map(issues))
+      cached=materialize(prior.blocks,index(),start,prior.at,new Map(issues))
   }catch{prior=cached=undefined}
   if(cached){await warm(cached);await pause()}
   const files=discover(home,root,env,note),blocks=new Map()
@@ -228,12 +232,22 @@ export async function incremental({home=os.homedir(),env=process.env,root=dataRo
   }
   progress({done:i,total:i,agent:'核对归属'})
   await pause()
-  const unchanged=cached&&metrics.hits===blocks.size&&prior.blocks.size===blocks.size&&
-    ![...issues.keys()].some(k=>k.startsWith('DeepSeek'))&&
+  const unchanged=!force&&prior&&metrics.hits===blocks.size&&prior.blocks.size===blocks.size&&
     [...blocks.keys()].join() === [...prior.blocks.keys()].join()
-  const snapshot=unchanged?{...cached,at}:materialize(blocks,index,start,at,issues)
+  // An owner, diagnostic or local day can change without a single log write.
+  // Fingerprint only in memory, and never reuse across an explicit rebuild.
+  const context=resident&&hash(JSON.stringify([data,start,[...issues],localDay(at),Intl.DateTimeFormat().resolvedOptions().timeZone]))
+  if(unchanged&&background&&resident?.prior===prior&&resident.context===context&&resident.index===provided){
+    return {...resident.snapshot,at}
+  }
+  const warmHit=cached&&unchanged&&![...issues.keys()].some(k=>k.startsWith('DeepSeek'))
+  const snapshot=warmHit?{...cached,at}:materialize(blocks,index(),start,at,issues)
   if(metrics.growing)snapshot.growing=true
   if(snapshot.issues.some(i=>/接口不可用|清单截断/.test(i.kind)))snapshot.limited=true
-  try{commit(dir,blocks,at)}catch{snapshot.volatile=true}
+  if(!unchanged)try{commit(dir,blocks,at)}catch{snapshot.volatile=true}
+  if(resident){
+    const prior=snapshot.volatile||snapshot.growing?null:{blocks,at}
+    Object.assign(resident,{dir,prior,snapshot,context,index:provided})
+  }
   return snapshot
 }

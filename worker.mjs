@@ -1,7 +1,11 @@
+import {readFileSync} from 'node:fs'
+import {watchToday} from './status.mjs'
 import {settings,validRates,rateId,canFill} from './pricing.mjs'
 import {incremental,storedRateId} from './incremental.mjs'
 import {firstDay} from './scan.mjs'
 import {query,edit,restore,trackingChoice} from './groups.mjs'
+
+const {version}=JSON.parse(readFileSync(new URL('./orca-plugin.json',import.meta.url),'utf8'))
 
 // Orca validates replies before serialization, including progress without a snapshot.
 const jsonReply=value=>JSON.parse(JSON.stringify(value))
@@ -43,30 +47,36 @@ export function connect(orca,build=incremental) {
     }
     snapshot=s
   }
-  function start(force=false) {
+  let bar
+  const resident={}
+  function start(force=false,background=false) {
     if(running){
       // One outstanding confirmation upgrades the next pass, never the pass in flight.
       if(force&&!rebuilding&&!queued){queued=true;notify()}
       return
     }
+    const previous=snapshot,wasFailed=failed
+    bar?.begin()
     running=true
     rebuilding=force
     decodeFailed=failed=false
     progress={done:0,total:0,agent:'会话索引'}
-    if(snapshot)notify()
-    build({host:orca.host,progress:p=>{progress=p},force,
+    if(snapshot&&!background)notify()
+    build({host:orca.host,progress:p=>{progress=p},force,background,resident:bar?resident:undefined,
       warm:snapshot?undefined:async s=>{await publish(s,false);notify()}
     }).then(s=>publish(s,true))
       .catch(e=>{failed=true;decodeFailed=e?.code==='BAD_USAGE'})
       .finally(()=>{
         running=rebuilding=false
+        bar?.finish(snapshot,failed)
         if(queued){queued=false;start(true)}
-        else notify()
+        else if(!background||wasFailed!==failed||snapshot?.rows!==previous?.rows||snapshot?.start?.day!==previous?.start?.day)notify()
       })
   }
   orca.panels.handle('view',async(q={})=>{
+    if(q.open)bar?.locale(q.hostLocale)
     if(q.open||q.refresh||q.rebuild||!snapshot&&!failed) start(q.rebuild===true)
-    const current=snapshot,status={running,progress,failed,decodeFailed,queued,rebuilding,volatile:current?.volatile,growing:current?.growing,limited:current?.limited,dshLimited:current?.dshLimited}
+    const current=snapshot,status={version,running,progress,failed,decodeFailed,queued,rebuilding,volatile:current?.volatile,growing:current?.growing,limited:current?.limited,dshLimited:current?.dshLimited}
     if(!snapshot) return jsonReply(status)
     try {
       const report=query(current,await read(),q,Date.now(),await prices(),await tracking())
@@ -82,6 +92,7 @@ export function connect(orca,build=incremental) {
         let choice
         try{choice=trackingChoice(cmd)}catch(e){return {error:e.message}}
         await orca.storage.set(trackingKey,{rev:current.rev+1,...choice})
+        bar?.draw()
         notify({tracking:true})
         return {ok:true}
       }catch{return {error:'无法保存统计起点，请重试'}}
@@ -120,5 +131,13 @@ export function connect(orca,build=incremental) {
     writes=writes.then(run,run)
     return writes
   })
+  if(orca.host?.call&&orca.host.has?.('statusBar.update')!==false){
+    bar=watchToday(orca,()=>start(false,true),tracking)
+    start(false,true)
+  }
+  return ()=>bar?.stop()
 }
-export default function activate(orca){connect(orca)}
+
+let stop
+export default function activate(orca){stop=connect(orca)}
+export function deactivate(){stop?.()}
