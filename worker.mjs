@@ -3,6 +3,9 @@ import {incremental,storedRateId} from './incremental.mjs'
 import {firstDay} from './scan.mjs'
 import {query,edit,restore} from './groups.mjs'
 
+// Orca validates replies before serialization, including progress without a snapshot.
+const jsonReply=value=>JSON.parse(JSON.stringify(value))
+
 export function connect(orca,build=incremental) {
   let snapshot, running=false, progress,failed=false, writes=Promise.resolve()
   let queued=false,rebuilding=false,decodeFailed=false
@@ -51,11 +54,11 @@ export function connect(orca,build=incremental) {
   orca.panels.handle('view',async(q={})=>{
     if(q.open||q.refresh||q.rebuild||!snapshot&&!failed) start(q.rebuild===true)
     const current=snapshot,status={running,progress,failed,decodeFailed,queued,rebuilding,volatile:current?.volatile,growing:current?.growing,limited:current?.limited,dshLimited:current?.dshLimited}
-    if(!snapshot) return status
+    if(!snapshot) return jsonReply(status)
     try {
       const report=query(current,await read(),q,Date.now(),await prices())
-      return JSON.parse(JSON.stringify({...status,report,at:current.at,issues:current.issues,stats:current.stats}))
-    } catch(e) {return {...status,error:e.message}}
+      return jsonReply({...status,report,at:current.at,issues:current.issues,stats:current.stats})
+    } catch(e) {return jsonReply({...status,error:e?.message||'操作失败，请重试'})}
   })
   orca.panels.handle('rate',cmd=>{
     const run=async()=>{

@@ -191,6 +191,39 @@ test('坏缓存重建，坏归档或中断不覆盖，强制全读与残留临�
   assert.equal(privateDir({}),null)
 })
 
+// Check the handler result before transport. Orca rejects even nested undefined.
+const strictView=handler=>async q=>{
+  const reply=await handler(q)
+  assert.deepEqual(reply,JSON.parse(JSON.stringify(reply)))
+  return reply
+}
+
+test('首次打开、扫描失败和查询出错均向面板返回严格 JSON',async()=>{
+  let view,fail,progress
+  connect({panels:{handle:(k,v)=>{if(k==='view')view=strictView(v)}},
+    storage:{get:()=>null}},async opts=>{
+    if(fail)return {at,rows:[],members:[],issues:[],stats:{},dshLimited:true}
+    progress=opts.progress
+    return new Promise((_,reject)=>fail=reject)
+  })
+  const first=await view({open:true})
+  assert.ok(first.running&&!first.failed&&!first.report)
+  assert.deepEqual(first.progress,{agent:'会话索引',done:0,total:0})
+  progress({agent:'DeepSeek',done:1,total:2})
+  assert.equal((await view()).progress.done,1)
+  fail(Object.assign(Error('invalid usage'),{code:'BAD_USAGE'}))
+  await new Promise(setImmediate)
+  const failed=await view()
+  assert.ok(!failed.running&&failed.failed&&failed.decodeFailed&&!failed.report)
+  await view({refresh:true})
+  await new Promise(setImmediate)
+  const invalid=await view({range:'custom'})
+  assert.equal(invalid.error,'请选择有效的起止日期')
+  assert.equal(invalid.dshLimited,true)
+  const recovered=await view()
+  assert.ok(recovered.report&&!recovered.failed&&!recovered.decodeFailed)
+})
+
 test('并发打开、热快照、后台换新、筛选、刷新失败与重建',async()=>{
   const calls={},posts=[],state=new Map([['localSince.v1',start]])
   let runs=0,release,full
@@ -205,6 +238,7 @@ test('并发打开、热快照、后台换新、筛选、刷新失败与重建',
     return snap(2,at+runs)
   })
   const tick=()=>new Promise(r=>setImmediate(r))
+  calls.view=strictView(calls.view)
   await Promise.all([calls.view({open:true}),calls.view({open:true}),calls.view({refresh:true})])
   await tick()
   assert.equal(runs,1)
@@ -454,6 +488,7 @@ function panel(options,store=new Map([['localSince.v1',start]])){
   connect({panels:{handle:(k,v)=>calls[k]=v},storage:{
     get:k=>structuredClone(store.get(k)),set:(k,v)=>store.set(k,structuredClone(v))
   }},opts=>incremental({...options,...opts}))
+  calls.view=strictView(calls.view)
   calls.done=async q=>{
     let v=await calls.view({range:'all',...q})
     for(let i=0;v.running&&i<500;i++){
