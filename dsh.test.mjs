@@ -7,10 +7,12 @@ import {DatabaseSync} from 'node:sqlite'
 import {zstdCompressSync} from 'node:zlib'
 import {resolveIndex,identity,loadData} from './identity.mjs'
 import {incremental} from './incremental.mjs'
-import {scan,firstDay,localDay} from './scan.mjs'
+import {scan,firstDay,localDay,ledger} from './scan.mjs'
+import {dshLog,dshDB} from './dsh.mjs'
+import {labels} from './labels.mjs'
 import {query} from './groups.mjs'
 import {quote,rateId} from './pricing.mjs'
-import {restoreCache,unpack} from './cache.mjs'
+import {restoreCache,unpack,commit} from './cache.mjs'
 import {connect} from './worker.mjs'
 
 const sid='synthetic-ID',cwd='C:/Synthetic-folder',ws='repo::'+cwd,owner=identity('project','test')
@@ -99,10 +101,8 @@ test('dsh · inherited cut, last usage sample, retries and invalid evidence',asy
   assert.equal((await run()).rows.length,0)
 })
 
-test('dsh · SQLite derived rows exclude fork history and collapse v4 migration duplicates',async t=>{
-  const {base,put,run}=setup(t)
-  put(msg(0))
-  fs.mkdirSync(path.join(base,'.segments'))
+function sqlite(base,events){
+  fs.mkdirSync(path.join(base,'.segments'),{recursive:true})
   const file=path.join(base,'.segments/sessions.sqlite'),db=new DatabaseSync(file)
   try{
     db.exec(`PRAGMA application_id=0x44535043; PRAGMA user_version=3;
@@ -110,19 +110,125 @@ test('dsh · SQLite derived rows exclude fork history and collapse v4 migration 
       CREATE TABLE sessions(session_id,head_segment_id,inherited_count);
       INSERT INTO sessions VALUES('synthetic-ID',1,0),('fork',2,1);
       CREATE TABLE segment_paths(segment_id,member_id,end_seq);
-      INSERT INTO segment_paths VALUES(1,1,3),(2,1,1);
-      CREATE TABLE events(segment_id,seq,type,time);
-      INSERT INTO events VALUES(1,0,'assistant/message',${at}),(1,1,'compaction/summary',${later});
-      CREATE TABLE llm_calls(segment_id,seq,time,provider,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens);
-      INSERT INTO llm_calls VALUES(1,0,${at},'deepseek-account','deepseek-flash',100,20,40,0,12),
-        (1,1,${later},'deepseek-official','deepseek-v4-pro',10,5,0,0,NULL);`)
+      INSERT INTO segment_paths VALUES(1,1,100),(2,1,1);
+      CREATE TABLE events(segment_id,seq,type,time,codec,data);
+      CREATE TABLE llm_calls(segment_id,seq,time,provider,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,turn,step);`)
+    for(const {seq,type,time,data} of events){
+      db.prepare('INSERT INTO events VALUES(1,?,?,?,0,?)').run(seq,type,time,JSON.stringify(data))
+      if(type!=='assistant/message'&&type!=='compaction/summary')continue
+      const {provider,model}=data.message?.source??data,u=data.usage
+      db.prepare('INSERT INTO llm_calls VALUES(1,?,?,?,?,?,?,?,?,?,?,?)').run(seq,time,provider,model,
+        u.inputTokens,u.outputTokens,u.cacheReadTokens,u.cacheWriteTokens,u.reasoningTokens??null,data.turn??null,data.step??null)
+    }
   }finally{db.close()}
+  return file
+}
+
+test('dsh · SQLite derived rows exclude fork history and collapse v4 migration duplicates',async t=>{
+  const {base,put,run}=setup(t)
+  put(msg(0))
+  sqlite(base,[msg(0),{type:'compaction/summary',seq:1,time:later,data:{
+    provider:'deepseek-official',model:'deepseek-v4-pro',usage:{inputTokens:10,outputTokens:5,cacheReadTokens:0,cacheWriteTokens:0}}}])
   const s=await run()
   assert.equal(s.stats.DeepSeek.sessions,1)
   assert.deepEqual(s.rows.map(r=>r.total),[15,160])
   assert.deepEqual((await run()).rows,s.rows)
   put(msg(0,at,{...usage,inputTokens:99,totalTokens:159}))
   assert.deepEqual((await run()).rows.map(r=>r.total),[15])
+})
+
+// The two settlements straddle local midnight on a weekend. Only a matching
+// retry-started makes both billable. Keep expected prices independent of quote().
+const midnight=new Date(2026,0,10,23,59,59).getTime()
+const initial=msg(0,midnight)
+const attempt={...initial,type:'assistant/attempt',data:{turn:0,step:0,stream:initial.data.stream}}
+const retry={type:'llm/retry-started',seq:1,time:midnight+1000,data:{turn:0,step:0}}
+const update=(seq=1,turn=0,step=0)=>{
+  const row=msg(seq,midnight+2000,{...usage,inputTokens:120,totalTokens:180})
+  return {...row,data:{...row.data,turn,step}}
+}
+function checkDays(rows,both=false){
+  const get=day=>query({rows,start,members:index.members},null,
+    {agent:'DeepSeek',...(day?{range:'custom',from:day,to:day}:{range:'all'})}).total
+  const counts=t=>[t.total,t.nano,t.n]
+  assert.deepEqual(counts(get()),both?[340,57240,2]:[180,30120,1])
+  assert.deepEqual(counts(get(localDay(midnight))),both?[160,27120,1]:[0,0,0])
+  assert.deepEqual(counts(get(localDay(midnight+2000))),[180,30120,1])
+}
+for(const first of [initial,attempt])for(const plainFirst of [true,false]){
+  test('dsh · stale '+first.type+' mirror, plain first = '+plainFirst,async t=>{
+    const {file,put,run,options}=setup(t)
+    const plain=file(plainFirst?'a':'z',true)
+    fs.writeFileSync(plain,line(header)+line(first))
+    put(first)
+    assert.equal((await run()).rows[0].total,160)
+    fs.appendFileSync(file(),zstdCompressSync(line(update())))
+    const metrics={}
+    checkDays((await run({metrics})).rows)
+    assert.equal(metrics.hits,1)
+    let published
+    checkDays((await run({warm:s=>{published=s}})).rows)
+    checkDays(published.rows)
+    checkDays((await run({force:true})).rows)
+    checkDays((await scan(options)).rows)
+    const old=restoreCache(options.dir)
+    for(const block of old.blocks.values()){
+      assert.doesNotMatch(JSON.stringify(unpack(block.buf)),/synthetic|C:|\.zstd/i)
+      block.stamp.length=4 // pre-fix log stamp
+    }
+    commit(options.dir,old.blocks,old.at)
+    published=null
+    checkDays((await run({metrics,warm:s=>{published=s}})).rows)
+    assert.equal(published,null)
+    assert.equal(metrics.hits,0)
+  })
+}
+for(const [name,events,both] of [
+  ['replacement',[initial,update()],false],
+  ['retry',[initial,retry,update(2)],true],
+  ['unrelated retry',[initial,{...retry,data:{turn:1,step:0}},update(2)],false],
+  ['different turn',[initial,update(1,1)],true],
+  ['different step',[initial,update(1,0,1)],true],
+  ['stream attempt',[attempt,update()],false]
+]){
+  test('dsh · SQLite and mixed logs in either order · '+name,async t=>{
+    const {base,run,put,file,options}=setup(t)
+    const dbFile=sqlite(base,events)
+    checkDays((await run()).rows,both)
+    put(events[0])
+    checkDays((await run()).rows,both)
+    checkDays((await run()).rows,both)
+    checkDays((await run({force:true})).rows,both)
+    const db=new DatabaseSync(dbFile,{readOnly:true})
+    try{
+      for(const reverse of [true,false]){
+        const {emit,finish}=ledger(()=>{})
+        const log=()=>dshLog(file(),emit,()=>{},labels)
+        if(reverse)await log()
+        dshDB(db,emit,()=>{},labels)
+        if(!reverse)await log()
+        checkDays(finish(index),both)
+      }
+    }finally{db.close()}
+    put(...events)
+    checkDays((await scan(options)).rows,both)
+    checkDays((await run()).rows,both)
+  })
+}
+
+test('dsh · a matching SQLite retry separates a log attempt, missing evidence does not',async t=>{
+  const {base,run,put,options}=setup(t)
+  put(attempt)
+  const file=sqlite(base,[attempt,retry,update(2)])
+  const s=await run()
+  assert.deepEqual(s.rows.map(r=>[r.total,r.model]),[[180,'deepseek-flash'],[160,'模型未知']])
+  const db=new DatabaseSync(file)
+  try{db.exec("UPDATE events SET data='{}' WHERE seq=1")}finally{db.close()}
+  const changed=await run()
+  checkDays(changed.rows)
+  assert.ok(changed.issues.some(x=>x.kind.includes('结算缺少轮次')))
+  for(const {buf} of restoreCache(options.dir).blocks.values())
+    assert.doesNotMatch(JSON.stringify(unpack(buf)),/synthetic|C:|\.zstd|content|stream/i)
 })
 
 test('dsh · exact USD nanodollars, UTC boundaries, holidays, weekends, unsupported routes and writes',()=>{

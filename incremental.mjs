@@ -13,6 +13,7 @@ import {dshDB,dshLog} from './dsh.mjs'
 import {label,labels} from './labels.mjs'
 
 const agents=['Codex','AGY','Claude','OpenCode','DeepSeek']
+const dshFormat='dsh-settlements-v2'
 const id=x=>x?hash(x):undefined
 const mask={id,path:x=>id(winPath(x)),...labels}
 
@@ -36,7 +37,8 @@ function collector(data,agent){
     data.events.push([hash(r.key),c?r.sid:id(r.sid),c?r.cwd:mask.path(r.cwd),
       r.at,r.model,r.input,r.output,r.cache,r.reason,r.write,r.hour,
       r.priceConflict,r.totalOnly,r.pricedPart,r.cost,r.provider??'',
-      r.parent,id(r.replayKey),r.stepTime,agent==='AGY'&&Number.isSafeInteger(r.idx)?r.idx:0,conflict])
+      r.parent,id(r.replayKey),r.stepTime,['AGY','DeepSeek'].includes(agent)&&Number.isSafeInteger(r.idx)?r.idx:0,
+      conflict,...(agent==='DeepSeek'?[r.kind,r.slot]:[])])
   }
   emit.partial=emit
   emit.parent=(a,b)=>data.parents.push([a,b])
@@ -46,10 +48,10 @@ function replay(data,agent,order,set,warn){
   for(const [s,p] of data.parents)set.emit.parent(s,p)
   for(const [kind,n] of Object.entries(data.notes))warn(kind,{agent},n)
   for(const [key,sid,cwd,at,model,input,output,cache,reason,write,hour,priceConflict,
-      totalOnly,pricedPart,cost,provider,parent,replayKey,stepTime,idx,conflict] of data.events){
+      totalOnly,pricedPart,cost,provider,parent,replayKey,stepTime,idx,conflict,kind,slot] of data.events){
     const r={key,sid,cwd,at,agent,model,input,output,cache,reason,write,hour,
       priceConflict,totalOnly,pricedPart,cost,provider,parent,replayKey,stepTime,idx,
-      total:input+output,file:order}
+      total:input+output,file:order,kind,slot}
     set.emit.partial(r,conflict)
   }
 }
@@ -89,7 +91,8 @@ async function source({agent,file},old,DatabaseSync,metrics){
   const dsh=agent==='DeepSeek'
   const sql=agent==='AGY'||agent==='OpenCode'||dsh&&file.endsWith('.sqlite'),zst=/\.zstd?$/.test(file)
   const before=sql?await databaseStamp(file,metrics):stamp(file)
-  if(old&&same(before,old.stamp)){
+  const signature=dsh?[...before,dshFormat]:before
+  if(old&&same(signature,old.stamp)){
     metrics.hits++
     if(zst)metrics.archiveHits++
     return old
@@ -159,7 +162,7 @@ async function source({agent,file},old,DatabaseSync,metrics){
     }
   }
   const buf=pack(data)
-  return buf?{agent,stamp:before,buf}:{agent,stamp:before,data}
+  return buf?{agent,stamp:signature,buf}:{agent,stamp:signature,data}
 }
 
 function materialize(blocks,index,start,at,issues){
@@ -204,7 +207,10 @@ export async function incremental({home=os.homedir(),env=process.env,root=dataRo
   let prior,cached
   try{
     prior=restoreCache(dir)
-    if(warm&&prior)cached=materialize(prior.blocks,index,start,prior.at,new Map(issues))
+    // Don't publish an obsolete pre-merged snapshot even briefly. Other agents'
+    // blocks can still be reused when the DeepSeek sources are re-read.
+    if(warm&&prior&&![...prior.blocks.values()].some(b=>b.agent==='DeepSeek'&&b.stamp.at(-1)!==dshFormat))
+      cached=materialize(prior.blocks,index,start,prior.at,new Map(issues))
   }catch{prior=cached=undefined}
   if(cached){await warm(cached);await pause()}
   const files=discover(home,root,env,note),blocks=new Map()

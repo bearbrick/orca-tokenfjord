@@ -49,7 +49,7 @@ orca plugin uninstall bearbrick.tokenfjord --json
 | OpenCode | 两种受支持的 SQLite 结构中的助手消息 | 优先使用消息中有效的正数金额，否则按明确的提供方与型号匹配内置费率或本地补价。 |
 | DeepSeek | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh/ACP），必须匹配本机 Orca 原生会话 | 部分官方路由按当前 API 等效价估算，符合条件的缺价记录可补价。 |
 
-**DeepSeek 覆盖范围**　独立 Harness 使用 DeepSeek 入口。通过 OpenCode 调用 DeepSeek 的记录仍归 OpenCode。读取器按 dsh 0.3.0-rc.3 的格式实现，在 `~/.dsh/sessions` 下查找 `session.v4.jsonl` 及其 `.zstd` 多帧压缩版。绝对路径 `DSH_HOME` 可覆盖默认主目录。读取结算用量，必要时取最后一个流式用量样本，独立重试和带用量的压缩摘要分别计入。没有型号证据的重试保留为「模型未知」。可选的 `.segments/sessions.sqlite` v2/v3 只取已同步且可匹配事件的 `llm_calls` v1 派生行，缺少派生计数的尝试可能不计。排除分叉继承历史，按原生会话 ID 和事件序号跨存储去重。冲突、旧格式、缺少时间、分项不完整或归属不明会降低覆盖率。展开「来源覆盖」可查看筛选前的本机文件、计量会话和相关提示。
+**DeepSeek 覆盖范围**　独立 Harness 使用 DeepSeek 入口。通过 OpenCode 调用 DeepSeek 的记录仍归 OpenCode。读取器按 dsh 0.3.0-rc.3 的格式实现，在 `~/.dsh/sessions` 下查找 `session.v4.jsonl` 及其 `.zstd` 多帧压缩版。读取结算用量，必要时取最后一个流式用量样本，独立重试和带用量的压缩摘要分别计入。没有型号证据的重试保留为「模型未知」。可选的 `.segments/sessions.sqlite` v2/v3 只取已同步且可匹配事件的 `llm_calls` v1 派生行，缺少派生计数的尝试可能不计。排除分叉继承历史，按原生会话 ID 和事件序号跨存储去重后，同一轮同一步的更新替换上一笔结算。只有匹配的重试开始事件才保留前一笔，缺少重试依据时不另计。冲突、旧格式、缺少时间、分项不完整或归属不明会降低覆盖率。展开「来源覆盖」可查看筛选前的本机文件、计量会话和相关提示。
 
 **DeepSeek 费用**　采用 2026 年 12 月 27 日的 [API 价格快照](https://api-docs.deepseek.com/quick_start/pricing/)。仅在提供方为 `deepseek-official` 或 `deepseek-account`、缓存分项清楚且无缓存写入时套用。每百万 Token 按未缓存输入 / 缓存读 / 输出顺序，`deepseek-flash`（含文档列出的旧别名 `deepseek-v4-flash` 和 `deepseek-v4-flash-vision-exp`）低谷为 0.15 / 0.003 / 0.60 美元，`deepseek-v4-pro` 低谷为 0.66 / 0.022 / 1.98 美元。峰时为低谷两倍。以事件结算时间为准，周一至周五 UTC [01:00,04:00) 和 [06:00,10:00) 为峰时，排除中国公休日（[2026 年](https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm)、[2027 年](https://www.gov.cn/zhengce/content/202611/content_7085101.htm)），周末一律按低谷。日历覆盖之外的潜在峰时和缓存写入事件不套用内置价。缓存读写无法拆分时只保留总量。结算时间可能与请求开始时间不同，等效价可能与历史价格和账户扣款不同，搜索、OCR 等非 Token 费用不在估算范围内。
 
@@ -63,7 +63,7 @@ orca plugin uninstall bearbrick.tokenfjord --json
 
 **可信 Worker（`trusted-worker`）以当前操作系统账户的权限运行。** Orca 的两项授权为 `workspace:read`（查询项目及工作区清单）和 `storage:own`（保存语言、分组、补价和起点）。这些授权不会限制 Node 进程直接访问文件的能力。插件自身不发起网络请求。
 
-- 优先采用 `ORCA_USER_DATA_PATH`，Windows 默认数据目录为 `%APPDATA%\orca`。读取本机统计文件，以只读方式查询 `profiles/local-default/profile-state.db`、`orchestration.db` 和 `agent-session-domain.db` 中的身份依据。检查用户目录下的 `.codex`、`.claude`、`.gemini/antigravity-cli`、`.local/share/opencode`、`.dsh/sessions` 和 Orca 托管账户下受支持的计量目录。也会采用 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`DSH_HOME`、`XDG_DATA_HOME` 和 `OPENCODE_DB` 指明的路径。无需读取凭据文件。详见[来源发现](scan.mjs)和[身份匹配](identity.mjs)。
+- 优先采用 `ORCA_USER_DATA_PATH`，Windows 默认数据目录为 `%APPDATA%\orca`。读取本机统计文件，以只读方式查询 `profiles/local-default/profile-state.db`、`orchestration.db` 和 `agent-session-domain.db` 中的身份依据。检查用户目录下的 `.codex`、`.claude`、`.gemini/antigravity-cli`、`.local/share/opencode`、`.dsh/sessions` 和 Orca 托管账户下受支持的计量目录。自定义路径仅在 Worker 实际收到对应变量时生效。[Orca 1.4.321 的 Worker 环境变量白名单](https://github.com/stablyai/orca/blob/c1a350d99a4b432f682ab13b661423512e06d585/src/main/plugins/workers/parent-process/plugin-worker-env.ts#L50-L119)未包含 `DSH_HOME`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_DATA_HOME` 和 `OPENCODE_DB`。仅在终端设置 `DSH_HOME` 不会改变桌面插件的读取路径。宿主透传该变量时只接受绝对路径。无需读取凭据文件。详见[来源发现](scan.mjs)和[身份匹配](identity.mjs)。
 - JSONL 记录可能包含对话，解析时会经过内存。Worker 不在索引里保存消息正文，也不将正文发给面板。实际界面中的名称、ID、模型和金额仍可能敏感。
 - Worker 在 Orca 数据目录下的 `plugins-data/tokenfjord/<模块摘要>/usage-v1.bin` 保存压缩索引。子目录名由模块 URL 计算，移动副本后可能重新扫描。索引包含时间、模型或提供方标签、计数、计价依据、读取位置和标识摘要。摘要没有加密作用，请将缓存视作私有数据。
 - 「刷新」复用未变化的计量数据，变化的 dsh 日志会从头重读以核对分叉和重试。「⋯ → 全量重建」重新读取来源，保留分组、补价和统计起点。扫描失败时可能仍显示上次快照，请检查数据截至时间。如需清除残留缓存，请先停止 Worker，只删除对应目录中的 `usage-v1.bin` 和可能存在的 `usage-v1.bin.next`。

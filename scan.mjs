@@ -3,7 +3,7 @@ import path from 'node:path'
 import os from 'node:os'
 import {setImmediate as pause} from 'node:timers/promises'
 import {labels} from './labels.mjs'
-import {dshDB,dshLog} from './dsh.mjs'
+import {dshDB,dshLog,settleDsh} from './dsh.mjs'
 import {dataRoot} from './cache.mjs'
 import {recordCost} from './pricing.mjs'
 import {loadIndex} from './identity.mjs'
@@ -124,8 +124,11 @@ export function ledger(warn) {
       ids.set(id,merged)
       return
     }
-    if(old&&r.agent==='DeepSeek'&&(r.at!==old.at||r.write!==old.write||r.provider!==old.provider))
-      return block(r,'结算冲突，隔离')
+    if(old&&r.agent==='DeepSeek'){
+      if(r.kind!==old.kind||r.slot!==old.slot)return block(r,'结算冲突，隔离')
+      if(r.kind==='llm/retry-started')return
+      if(r.at!==old.at||r.write!==old.write||r.provider!==old.provider)return block(r,'结算冲突，隔离')
+    }
     if(old) {
       if(sameCounts(old,r)&&old.model===r.model&&old.sid===r.sid) {
         if(old.at!==r.at) warn('重复事件时间差异，保留最早',r)
@@ -146,6 +149,7 @@ export function ledger(warn) {
   emit.partial=(r,conflict)=>conflict?block(r,'响应计数或模型冲突'):emit(r)
   emit.parent=link
   function finish(index,seenSessions) {
+    settleDsh(ids)
     // Resolve only after every edge is known. Reading a grandchild first cannot
     // erase the intervening parent or transfer its replay to the wrong session.
     const turns=new Map()
@@ -230,7 +234,11 @@ export async function scan({home=os.homedir(),env=process.env,root=dataRoot(env,
     const info={agent,file,n:0}
     sources.push(info)
     progress({done:i,total:files.length,agent})
-    const emit=r=>{info.n++;r.file=file;observe?.(r);set.emit(r)}
+    const emit=r=>{
+      r.file=file
+      if(r.kind!=='llm/retry-started'){info.n++;observe?.(r)}
+      set.emit(r)
+    }
     emit.partial=(r,conflict)=>set.emit.partial({...r,file},conflict)
     emit.parent=set.emit.parent
     const report=(kind,idx)=>warn(kind,{agent,file,idx})
