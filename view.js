@@ -31,7 +31,11 @@ function chart(r){
   const values=new Map(r.days.map(d=>[d.key,d]))
   const peak=Math.max(1,...r.days.map(d=>d.total)),cols=[]
   const ordered=[...values.keys()].sort()
-  const lo=r.from||ordered[0], hi=r.to||ordered.at(-1)
+  // A valid custom limit may be centuries before the first event. Avoid rendering
+  // empty centuries or dropping the latest events at the column limit.
+  const span=Date.parse(r.to||ordered.at(-1))-Date.parse(r.from||ordered[0])
+  const trim=span>3660*86400000
+  const lo=trim?ordered[0]:r.from||ordered[0], hi=trim?ordered.at(-1):r.to||ordered.at(-1)
   const d=new Date(lo+'T12:00:00')
   while(lo&&date(d)<=hi&&cols.length<40000){
     const key=date(d),v=values.get(key)
@@ -325,12 +329,65 @@ function filterMenus(){
   }
 }
 const syncFilters=filterMenus()
+let startDraft
+const startForm=$('startForm'),startDay=$('startDay')
+function displayStart(r,unsaved){
+  $('tracking').hidden=false
+  const {mode,day,invalid}=r.tracking
+  $('startLabel').textContent=mode==='all'?tr("全部历史记录"):mode==='custom'?tr("自定义起始日期")+' · '+day:
+    tr("自首次使用 Orca 起")+(r.start?' · '+r.start.day:'')
+  const empty=r.to&&r.to<r.from
+  const range=r.to?r.from+' – '+r.to:r.from?r.from+' '+tr("及以后"):tr("无日期限制")
+  $('effective').textContent=r.paused?tr("未找到可靠统计起点，暂不汇总"):empty?tr("所选日期早于统计起点，记录未纳入。"):tr("生效范围")+' · '+range
+  $('effective').classList.toggle('warning',!!(r.paused||empty))
+  $('startWarning').textContent=[invalid?tr("统计起点设置无效，已使用默认值。请重新保存。"):'',
+    unsaved?tr("首次使用日未能保存，请稍后刷新。"):''].filter(Boolean).join(' ')
+}
+function toggleDate(){
+  startDay.hidden=startDay.disabled=startForm.elements.mode.value!=='custom'
+  $('startError').textContent=''
+}
+$('changeStart').onclick=()=>{
+  startDraft=last.tracking
+  startForm.elements.mode.value=startDraft.mode
+  startDay.value=startDraft.day||last.start?.day||date(new Date())
+  $('orcaDate').textContent=last.start?.day||tr("未找到可靠统计起点，暂不汇总")
+  toggleDate()
+  $('startDialog').showModal()
+  startForm.querySelector(':checked').focus()
+}
+startForm.onchange=toggleDate
+$('cancelStart').onclick=()=>$('startDialog').close()
+$('startDialog').oncancel=e=>{if($('saveStart').disabled)e.preventDefault()}
+startForm.onsubmit=async e=>{
+  e.preventDefault()
+  if($('saveStart').disabled)return
+  if(!startDay.checkValidity()){
+    $('startError').textContent=tr("请选择有效的起始日期")
+    startDay.focus()
+    return
+  }
+  const cmd={...startDraft,mode:startForm.elements.mode.value,day:startDay.value}
+  for(const control of startForm.elements)control.disabled=true
+  try{
+    const result=await request('tracking',cmd)
+    if(!result.ok)throw Error(result.error)
+    $('startDialog').close()
+    update({})
+  }catch(e){$('startError').textContent=problem(e)}
+  finally{
+    for(const control of startForm.elements)control.disabled=false
+    startDay.disabled=startDay.hidden
+  }
+}
 function sourceInfo(data){
   const box=$('sources')
   box.hidden=!data.stats
   if(!data.stats)return
   box.querySelector('summary').textContent=tr("来源覆盖")
-  box.querySelector('div').innerHTML=Object.entries(data.stats).map(([key,v])=>
+  const selected=data.report.agents.map(a=>esc(agentName(a.key))+' · '+countText(a.sessions," 个会话","session")+' · '+num(a.total)+(en()?' tokens':' Token'))
+  box.querySelector('div').innerHTML='<b>'+tr("当前筛选")+'</b><small>'+(selected.join(' / ')||tr("暂无记录"))+'</small>'+
+    '<b>'+tr("扫描概况（筛选前）")+'</b>'+Object.entries(data.stats).map(([key,v])=>
     '<small>'+esc(agentName(key))+' · '+countText(v.files," 份文件","file")+' · '+
     countText(v.sessions," 个计量会话","metered session")+' · '+
     countText(v.unmatched," 个句柄无计量","unmetered handle")+'</small>').join('')+
@@ -362,9 +419,10 @@ function render(data){
   }
   syncFilters()
   const undated=data.issues.filter(x=>x.kind.includes("无请求时间")).reduce((s,x)=>s+x.n,r.unknownTime)
-  const since=tr("仅统计已归属用量（含未分组） · ")+(r.start?tr("统计起点 ")+dayLabel(r.start.day)+tr(" 00:00 · 按本地事件日筛选"):tr("未找到可靠统计起点，暂不汇总"))
+  displayStart(r,data.startUnsaved)
+  const since=tr("仅统计已归属用量（含未分组）")
   $('content').innerHTML='<p id="since" class="note">'+since+(undated?' · '+num(undated)+tr(" 条时间不明，未计入"):'')+'</p>'+metric(t)+overview(t)+
-    (t.n?chart(r):'<div class="box">'+(!r.start?tr("无法确认统计起点，请检查本机原生统计后刷新。"):r.to&&r.to<r.start.day?tr("所选日期早于统计起点，记录未纳入。"):tr("此范围没有已归属的用量。请检查日期、来源或文件夹成员。"))+'</div>')+
+    (t.n?chart(r):'<div class="box">'+(r.paused?tr("请选择其他统计起点，或检查本机原生统计后刷新。"):tr("此范围没有已归属的用量。请检查日期、来源或文件夹成员。"))+'</div>')+
     `<div class="pair">${rank(tr("按模型"),r.models,'model',t.total)}${rank(tr("按成员 · Agent 小计"),r.people,'scope',t.total)}</div>
     <div class="pair">${rank(tr("按 Agent"),r.agents,'agent',t.total)}${rank(tr("同范围全部文件夹"),r.parts,'scope',r.global.total)}</div>`
   if($('plot')) $('plot').scrollLeft=$('plot').scrollWidth
@@ -400,6 +458,8 @@ async function load(refresh=false,open=false,rebuild=false){
     $('sheet').close()
     $('rateDialog').close()
     $('content').innerHTML=''
+    $('tracking').hidden=$('sources').hidden=true
+    $('startWarning').textContent=''
     disabled(false)
   }
 }
@@ -513,7 +573,7 @@ async function start(){
     catch{$('languageError').textContent=tr("无法保存语言偏好")}
     finally{$('languageToggle').removeAttribute('aria-disabled')}
   }
-  window.orca.plugin.on?.('usageChanged',()=>load())
+  window.orca.plugin.on?.('usageChanged',event=>event?.tracking?update({}):load())
   load(false,true)
 }
 start()

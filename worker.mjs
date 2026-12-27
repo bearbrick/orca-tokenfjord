@@ -1,7 +1,7 @@
 import {settings,validRates,rateId,canFill} from './pricing.mjs'
 import {incremental,storedRateId} from './incremental.mjs'
 import {firstDay} from './scan.mjs'
-import {query,edit,restore} from './groups.mjs'
+import {query,edit,restore,trackingChoice} from './groups.mjs'
 
 // Orca validates replies before serialization, including progress without a snapshot.
 const jsonReply=value=>JSON.parse(JSON.stringify(value))
@@ -20,14 +20,27 @@ export function connect(orca,build=incremental) {
     }
     return {rev,list:[...index.values()]}
   }
-  function notify(){
-    try{orca.panels.post?.('usageChanged',{})}catch{}
+  const trackingKey='tracking.v1'
+  async function tracking(){
+    const value=await orca.storage.get(trackingKey)
+    if(value==null)return {rev:0,mode:'orca'}
+    if(Number.isSafeInteger(value.rev)&&value.rev>=0&&value.rev<Number.MAX_SAFE_INTEGER){
+      try{return {rev:value.rev,...trackingChoice(value)}}catch{}
+    }
+    // Do not broaden the scope or rewrite malformed settings without a user edit.
+    return {rev:0,mode:'orca',invalid:true}
+  }
+  function notify(payload={}){
+    try{orca.panels.post?.('usageChanged',payload)}catch{}
   }
   async function publish(s,fresh){
     const saved=await orca.storage.get('localSince.v1')
     const check=firstDay(saved?.at)
     if(check&&check.at===saved.at&&check.day===saved.day) s={...s,start:saved}
-    else if(fresh&&s.start&&!saved) await orca.storage.set('localSince.v1',s.start)
+    else if(fresh&&s.start&&!saved){
+      try{await orca.storage.set('localSince.v1',s.start)}
+      catch{s={...s,startUnsaved:true}}
+    }
     snapshot=s
   }
   function start(force=false) {
@@ -56,9 +69,25 @@ export function connect(orca,build=incremental) {
     const current=snapshot,status={running,progress,failed,decodeFailed,queued,rebuilding,volatile:current?.volatile,growing:current?.growing,limited:current?.limited,dshLimited:current?.dshLimited}
     if(!snapshot) return jsonReply(status)
     try {
-      const report=query(current,await read(),q,Date.now(),await prices())
-      return jsonReply({...status,report,at:current.at,issues:current.issues,stats:current.stats})
+      const report=query(current,await read(),q,Date.now(),await prices(),await tracking())
+      return jsonReply({...status,report,startUnsaved:current.startUnsaved,at:current.at,issues:current.issues,stats:current.stats})
     } catch(e) {return jsonReply({...status,error:e?.message||'操作失败，请重试'})}
+  })
+  orca.panels.handle('tracking',cmd=>{
+    const run=async()=>{
+      try{
+        const current=await tracking()
+        if(cmd?.rev!==current.rev||!!cmd.invalid!==!!current.invalid)
+          return {error:'统计起点已在其他窗口变更，请重新打开'}
+        let choice
+        try{choice=trackingChoice(cmd)}catch(e){return {error:e.message}}
+        await orca.storage.set(trackingKey,{rev:current.rev+1,...choice})
+        notify({tracking:true})
+        return {ok:true}
+      }catch{return {error:'无法保存统计起点，请重试'}}
+    }
+    writes=writes.then(run,run)
+    return writes
   })
   orca.panels.handle('rate',cmd=>{
     const run=async()=>{

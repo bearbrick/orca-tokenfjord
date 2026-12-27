@@ -676,6 +676,38 @@ test('无可信起点时暂停汇总，有效本机证据出现后记住当地�
   assert.deepEqual((await panel(options,store).done()).report.start,start)
 })
 
+test('统计起点只筛选差分，跨午夜追加、缓存重开、重建和切回首次日一致',async t=>{
+  const {options,log,file,target}=setup(t)
+  const at=new Date(2024,2,1).getTime()
+  const tick=(ms,i,o,lastIn,lastOut)=>line({type:'event_msg',timestamp:new Date(at+ms).toISOString(),
+    payload:{type:'token_count',info:{total_token_usage:usage(i,o),last_token_usage:usage(lastIn,lastOut)}}})
+  const early=tick(-1,100,5,10,1),late=tick(0,120,7,20,2)
+  fs.writeFileSync(log,meta()+turn()+early)
+  fs.writeFileSync(file('host/orca-stats.json'),line({aggregates:{firstEventAt:at+3600000}}))
+  const store=new Map(),api=panel(options,store)
+  assert.equal((await api.done()).report.total.total,0)
+  assert.deepEqual(store.get('localSince.v1'),{day:'2024-03-01',at})
+  fs.appendFileSync(log,late+early+late)
+  const check=async(h,q,tokens,nano)=>{
+    const {report:r,failed}=await h.done(q)
+    assert.equal(failed,false)
+    assert.deepEqual([r.total.total,r.total.nano,r.total.unpriced],[tokens,nano,0])
+  }
+  await check(api,{refresh:true},22,240000)
+  const bytes=fs.readFileSync(target)
+  assert.ok((await api.tracking({rev:0,mode:'all'})).ok)
+  await check(api,{},33,360000)
+  assert.ok((await api.tracking({rev:1,mode:'custom',day:'2024-02-29'})).ok)
+  await check(api,{},33,360000)
+  assert.deepEqual(fs.readFileSync(target),bytes)
+  const reopened=panel(options,store)
+  await check(reopened,{},33,360000)
+  await check(reopened,{rebuild:true},33,360000)
+  assert.ok((await reopened.tracking({rev:2,mode:'orca'})).ok)
+  await check(reopened,{},22,240000)
+  assert.equal(fs.readFileSync(log,'utf8'),meta()+turn()+early+late+early+late)
+})
+
 test('OpenCode 调用 DeepSeek，优先消息金额，无内置费率',async t=>{
   const {file,run}=setup(t)
   const db=new DatabaseSync(file('.local/share/opencode/opencode.db'))

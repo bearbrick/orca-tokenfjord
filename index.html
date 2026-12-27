@@ -21,9 +21,27 @@
 </div>
 <div class="tools"><div id="ranges"></div><span id="dates" hidden><input type="date" aria-label="起始日" id="from"> 至 <input type="date" aria-label="结束日" id="to"></span><button id="reset">重置</button></div>
 </section>
+<div id="tracking" hidden>
+<button id="changeStart" aria-haspopup="dialog" aria-describedby="startLabel"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h3"/></svg>统计起点</button>
+<small id="startLabel"></small>
+<small id="effective"></small>
+</div>
+<small class="warning" id="startWarning" role="status"></small>
 <details id="sources" hidden><summary></summary><div></div></details>
 <div id="content"></div>
 </main>
+<dialog id="startDialog" aria-labelledby="startTitle" aria-describedby="startHelp">
+<form id="startForm" novalidate>
+<h2 id="startTitle">统计起点</h2>
+<small id="startHelp">起点与日期筛选取交集。两种视图共用，重置筛选时保留。</small>
+<label><input type="radio" name="mode" value="orca"><span>自首次使用 Orca 起<small id="orcaDate"></small></span></label>
+<label><input type="radio" name="mode" value="all"><span>全部历史记录<small>包括安装前能确认归属的用量。</small></span></label>
+<label><input type="radio" name="mode" value="custom"><span>自定义起始日期<small>含所选本地日，可早于首次使用日。</small></span></label>
+<input id="startDay" type="date" min="0001-01-01" max="9999-12-31" required aria-label="自定义起始日期" aria-describedby="startError">
+<small class="warning" id="startError" role="alert"></small>
+<div class="actions"><button type="button" id="cancelStart">取消</button><button class="primary" id="saveStart">保存</button></div>
+</form>
+</dialog>
 <dialog id="rebuildDialog" aria-labelledby="rebuildTitle">
 <h2 id="rebuildTitle">全量重建缓存？</h2>
 <p>将重新读取本机全部计量文件，可能耗时较长。分组、补价和统计起点保持不变。</p>

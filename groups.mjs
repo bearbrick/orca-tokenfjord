@@ -91,12 +91,24 @@ export function edit(state,cmd,members) {
   return {rev:rev+1,folders:next}
 }
 
+function validDay(day){
+  if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day.startsWith('0000'))return false
+  const d=new Date(day+'T12:00:00')
+  return d.getFullYear()===Number(day.slice(0,4))&&d.getMonth()+1===Number(day.slice(5,7))&&d.getDate()===Number(day.slice(8))
+}
+
+// Store a calendar date, never an instant. The original Orca evidence stays separate.
+export function trackingChoice({mode,day}={}){
+  if(mode==='orca'||mode==='all')return {mode}
+  if(mode!=='custom'||!validDay(day))throw Error('请选择有效的起始日期')
+  return {mode,day}
+}
+
 export function bounds(q,now=Date.now()){
   const end=localDay(now),d=new Date(now)
   if(q.range==='all') return ['','']
   if(q.range==='custom') {
-    const ok=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&localDay(Date.parse(s+'T12:00:00'))===s
-    if(!ok(q.from)||!ok(q.to)||q.from>q.to) throw Error('请选择有效的起止日期')
+    if(!validDay(q.from)||!validDay(q.to)||q.from>q.to) throw Error('请选择有效的起止日期')
     return [q.from,q.to]
   }
   d.setDate(d.getDate()-([7,30,90].includes(+q.range)?+q.range:30)+1)
@@ -117,7 +129,7 @@ function item(map,k){
 }
 function pack({sids,...b}){return {...b,nano:wireNano(b.nano),sessions:sids.size}}
 const rank=m=>Array.from(m.values(),pack).sort((a,b)=>b.total-a.total)
-export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}){
+export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]},tracking={mode:'orca',rev:0}){
   const custom=new Map(prices.list.map(x=>[x.id,x.rates])),pricing=new Map()
   const {state,owners,duplicates,canonical,pending,candidates}=restore(stored,snapshot.members)
   const members=new Map(snapshot.members.map(m=>[m.key,m]))
@@ -127,7 +139,9 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
   const candidate=snapshot.start
   const start=Number.isSafeInteger(candidate?.at)&&candidate.at>=Date.UTC(2020,0)&&candidate.at<=Date.now()&&
     localDay(candidate.at)===candidate.day&&new Date(candidate.at).setHours(0,0,0,0)===candidate.at?candidate:null
-  const from=start&&start.day>requestedFrom?start.day:requestedFrom
+  const floor=tracking.mode==='all'?'':tracking.mode==='custom'?tracking.day:start?.day
+  const paused=floor==null
+  const from=floor>requestedFrom?floor:requestedFrom
   let unknownTime=0
   // Older panels may still request the removed scope and a later page of it.
   const legacy=q.scope==='unknown'
@@ -148,7 +162,7 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
     const person=canonical(r.owner)
     const member=members.get(person)
     if(!member||member.missing||!['bot','project'].includes(member.type)) continue
-    if(!start||r.at<start.at||q.worktree&&!r.wt||requestedFrom&&r.day<requestedFrom||to&&r.day>to) continue
+    if(paused||r.day<from||to&&r.day>to||q.worktree&&!r.wt) continue
     if(!available.has(r.agent)) available.set(r.agent,new Set())
     available.get(r.agent).add(r.model)
     if(q.agent&&q.agent!==r.agent||q.model&&q.model!==r.model) continue
@@ -221,7 +235,7 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
      selected.input+selected.output!==selected.total||selected.reason>selected.output||selected.cache>selected.input)
     throw Error('对账失败，已停止展示')
   return {priceRev:prices.rev,pricing:Array.from(pricing.values(),b=>({...b,nano:wireNano(b.nano)})).sort((a,b)=>b.total-a.total),
-    state,scope,members:[...members.values()],duplicates:[...duplicates],start,unknownTime,from,requestedFrom,to,parts,checks:checks.size,audit,
+    state,scope,members:[...members.values()],duplicates:[...duplicates],start,tracking,paused,unknownTime,from,requestedFrom,to,parts,checks:checks.size,audit,
     pending:[...pending].map(([key,choices])=>({key,choices})),ambiguousScope:candidates(scope).length>1,
     total:pack(selected),global:pack(global),agents:rank(agents),models:rank(models),days:rank(days),
     people:rank(people).map(b=>({...b,agents:rank(matrix.get(b.key)||new Map())})),
