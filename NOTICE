@@ -1,0 +1,39 @@
+Third-party references
+
+Orca 1.4.321, revision c1a350d99a4b432f682ab13b661423512e06d585
+https://github.com/stablyai/orca/tree/c1a350d99a4b432f682ab13b661423512e06d585
+Codex and Claude model rates, aliases and usage conventions informed
+pricing.mjs and the local usage readers. Gemini rates are a static
+snapshot of Google AI Studio standard prices.
+https://aistudio.google.com/docs/pricing
+
+Usage format reference and attribution
+WangDF-X/orca-usage-meter 1.1.2, revision 592252106cdb2e1bff99c45f5ea8bb8900096ef8
+https://github.com/WangDF-X/orca-usage-meter/tree/592252106cdb2e1bff99c45f5ea8bb8900096ef8
+Files consulted: src/node/antigravity-source.mjs, src/node/opencode-db.mjs,
+src/node/opencode-source.mjs. Protobuf field numbers, SQLite columns and
+counting conventions informed the local implementations in wire.mjs and sql.mjs.
+No upstream runtime, user settings or cache is bundled.
+
+MIT License
+
+Copyright (c) 2026 Lovecast Inc. (Orca)
+Copyright (c) 2026 Etherll (orca-usage-meter)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

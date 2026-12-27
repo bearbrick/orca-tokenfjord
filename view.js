@@ -1,0 +1,465 @@
+'use strict'
+const $=s=>document.getElementById(s)
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const num=n=>n.toLocaleString('zh-CN')
+function short(n){
+  const unit=n>=1e8?1e8:n>=1e4?1e4:1
+  return unit===1?num(n):Number((n/unit).toFixed(2))+(unit===1e8?'亿':'万')
+}
+const option=(value,label)=>`<option value="${esc(value)}">${esc(label)}</option>`
+// Only render Agent labels through this mapping. Queries and rates keep their original keys.
+const agentName=key=>key==='AGY'?'Gemini':key
+const defaults=()=>({range:'7',worktree:false,agent:'',model:'',scope:'all',offset:0})
+let q=defaults(),last,timer,seq=0
+const request=(method,arg)=>window.orca.plugin.request(method,JSON.parse(JSON.stringify(arg)))
+const ranges={'7':'7 天','30':'30 天','90':'90 天',all:'全部时间',custom:'自选日期'}
+const colors=['#189dda','#29b89a','#cb8c27','#ab75ef']
+const types=['未缓存输入','普通输出','缓存输入','推理输出']
+const glyphs=['M4 12h15m-6-6 6 6-6 6M4 5v14','M20 12H5m6-6-6 6 6 6M20 5v14','M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0','M9 18h6m-5 3h4M9 15c0-3-4-3-4-7a7 6 0 0 1 14 0c0 4-4 4-4 7Z','M3 5h18v12H9l-6 4ZM7 9h10M7 13h6','M4 20v-6m7 6V4m7 16V9']
+const icon=i=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphs[i]}"/></svg>`
+const date=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+function metric(t){
+  const items=[['输入 Token',t.input],['输出 Token',t.output],['缓存输入',t.cache],['推理输出'+(t.unknownReason?' · 非全量':''),t.n===t.unknownReason?null:t.reason],['会话 / 事件',t.sessions,t.n],['总 Token',t.total]]
+  return `<section class="metrics">${items.map(([name,n,x],i)=>{
+    const value=x!==undefined?num(n)+' / '+num(x):n==null||!t.n?'—':short(n)
+    return `<div class="metric" title="${n!=null&&t.n?num(n)+(x!=null?' / '+num(x):''):'无可用值'}">${icon(i)}<div><strong>${value}</strong><small>${name}</small></div></div>`
+  }).join('')}</section><p class="note">总量 = 输入（含缓存读写）＋ 输出（含可识别的推理）。${t.unknownReason?'部分来源不拆分推理，计入普通输出。':''}按本机事件日统计。</p>`
+}
+function chart(r){
+  const values=new Map(r.days.map(d=>[d.key,d]))
+  const peak=Math.max(1,...r.days.map(d=>d.total)),cols=[]
+  const ordered=[...values.keys()].sort()
+  const lo=r.from||ordered[0], hi=r.to||ordered.at(-1)
+  const d=new Date(lo+'T12:00:00')
+  while(lo&&date(d)<=hi&&cols.length<40000){
+    const key=date(d),v=values.get(key)
+    const numbers=v?[v.input-v.cache,v.output-v.reason,v.cache,v.reason]:[]
+    const tip=key+(v?' · 总计 '+num(v.total)+ ' · '+priceTip(v)+'\n'+numbers.map((x,i)=>types[i]+' '+num(x)).join('\n'):' · 没有记录')
+    cols.push(`<button class="day" data-day="${key}" title="${tip}">${v?short(v.total):'—'}<span class="money">${v?amount(v):'—'}</span><span class="pillar">${numbers.map((n,i)=>`<i style="background:${colors[i]};height:${100*n/peak}%"></i>`).join('')}</span>${key.slice(5)}</button>`)
+    d.setDate(d.getDate()+1)
+  }
+  return `<div class="box"><div class="line"><h2>每日使用量</h2><div class="legend">${types.map((k,i)=>`<span style="--c:${colors[i]}">${k}</span>`).join('')}</div></div>
+  <div class="plot" id="plot">${cols.join('')}</div><small>${lo} 至 ${hi} · 点击柱形查看当天${r.global.unpriced?' · * 仅已知小计':''}</small></div>`
+}
+const person=m=>(m.type==='bot'?'Bot':m.historical?'历史项目':'项目')+' · '+m.name+' · '+m.id.slice(-8)
+const folderName=k=>k==='loose'?'未分组':last.state.folders.find(f=>f.id===k)?.name
+function label(k){const m=last.members.find(m=>m.key===k);return m?person(m):folderName(k)||'全部'}
+function rank(title,rows,action,base){
+  return `<div class="box"><h2>${title}</h2><div class="ranks" tabindex="0" role="region" aria-label="${title}">${rows.map(b=>{
+    const pct=base?100*b.total/base:0
+    const sub=b.agents?.map(t=>'<span class="subtotal">'+esc(agentName(t.key))+' '+short(t.total)+' · '+amount(t)+'</span>').join('')
+    const name=action==='scope'?label(b.key):action==='agent'?agentName(b.key):b.key
+    return `<button class="rank" data-${action}="${esc(b.key)}" title="${esc(name)} · ${num(b.total)} Token&#10;${priceTip(b)}">
+    <span class="line"><span>${esc(name)}</span><b>${short(b.total)} <span class="money">${amount(b)}</span></b></span>
+    <span class="track"><i style="width:${pct}%"></i></span>
+    <small class="line"><span>${num(b.sessions)} 个会话 · ${num(b.n)} 条事件</span><span>${pct.toFixed(2)}%</span></small>
+    ${sub?`<small>${sub}</small>`:''}</button>`
+  }).join('')||'<small>暂无记录</small>'}</div></div>`
+}
+function coverage(data){
+  const stats=Object.values(data.stats||{}),count=k=>stats.reduce((n,s)=>n+s[k],0)
+  const issues=data.issues?.length||0,labels=[]
+  if(!count('sessions')) return '没有可核验的用量'
+  if(count('failed')) labels.push(count('failed')+' 份文件读取失败')
+  if(count('unmatched')) labels.push(count('unmatched')+' 个会话句柄无计量')
+  if(issues) labels.push(issues+' 类扫描提示')
+  return labels.length?labels.join(' · '):'已扫描本地来源 · 无扫描异常'
+}
+const usd=(n,exact=false)=>{
+  const nano=BigInt(n)
+  if(!exact&&nano>0n&&nano<10000000n)return '＜$0.01'
+  const value=exact?nano:(nano+5000000n)/10000000n
+  const scale=exact?1000000000n:100n
+  const fraction=String(value%scale).padStart(exact?9:2,'0').replace(/0+$/,'').padEnd(2,'0')
+  return '$'+(value/scale).toLocaleString('en-US')+'.'+fraction
+}
+function amount(b,exact=false){
+  if(!b.total)return '—'
+  if(b.total===b.unpriced)return '未计价'
+  return usd(b.nano,exact)+(b.unpriced?'*':'')
+}
+const priceTip=b=>'API 等效估算 '+amount(b,true)+(b.unpriced?' · 未计价 '+num(b.unpriced)+' Token':'')
+function overview(t){
+  const pct=t.unpriced/t.total*100
+  const gap=t.unpriced?'未计价 '+short(t.unpriced)+' Token · '+(pct<.01?'＜0.01':Number(pct.toFixed(2)))+'%':''
+  return `<div class="costbar">
+    <div class="line" title="${priceTip(t)}"><span>API 等效估算 · USD</span>
+    <strong>${amount(t).replace('*','')}</strong>
+    ${gap?`<small class="warning">${t.nano?'已知小计 · ':''}${gap}</small>`:''}</div>
+    <div class="actions"><button data-sheet="rates">费率</button><button data-sheet="events">明细</button></div></div>`
+}
+function priceLines(r){
+  return `<p class="note">按事件估算，非账单。单价为每百万 Token 的美元数，依次为未缓存输入 / 读 / 输出 / 写（5 分钟 / 1 小时）。推理已含在输出中。</p>
+  <p class="note">Orca 1.4.321 · Google AI Studio 标准价 · 2026-12-27。OpenCode 优先使用消息记录的正数金额。* 仅含已知小计。</p>
+  ${r.pricing.map((v,i)=>`<div class="record">
+    <div class="line"><b>${esc(v.model)}</b><b class="money">${amount(v)}</b></div>
+    <small>${esc([agentName(v.agent),v.provider,v.source].filter(Boolean).join(' · '))} · ${short(v.total)} Token${v.unpriced&&v.unpriced<v.total?' · 未计价 '+short(v.unpriced):''}</small>
+    ${v.chosen?`<span>${v.limit?(v.long?'长档 > ':'常规档 ≤ ')+num(v.limit)+' · ':''}${v.chosen.join(' / ')}</span>`:''}
+    ${v.editable?`<button data-rate="${i}">${v.saved?'修改补价':'补价'}</button>`:''}</div>`).join('')}`
+}
+function eventLines(r){
+  return r.detail.map(t=>`<div class="record">
+    <div class="line"><b>${esc(agentName(t.agent))} · ${esc(t.model)}</b><b class="money">${amount({...t.price,total:t.total},true)}</b></div>
+    <small>${new Date(t.at).toLocaleString('zh-CN')} · ${esc(label(t.owner))}</small>
+    ${num(t.total)} Token · ${esc(t.price.source)}${t.price.long?' · 长档':''}${t.price.unpriced&&t.price.unpriced<t.total?' · 未计价 '+num(t.price.unpriced)+' Token':''}
+    <small>输入 ${num(t.input)}（读 ${num(t.cache-(t.write||0))} / 写 ${num(t.write||0)}） · 输出 ${num(t.output)}（推理 ${t.reason==null?'—':num(t.reason)}）</small></div>`).join('')+
+    `<div class="line"><button data-page="-1" ${q.offset?'':'disabled'}>上一页</button>${1+q.offset/30} / ${Math.ceil(r.total.n/30)}<button data-page="1" ${q.offset+30>=r.total.n?'disabled':''}>下一页</button></div>`
+}
+function showSheet(mode){
+  const rates=mode==='rates'
+  $('sheet').dataset.mode=mode
+  $('sheetTitle').textContent=rates?'费率与来源':'费用明细 · USD 估算'
+  $('sheetBody').innerHTML=rates?priceLines(last):eventLines(last)
+  if(!$('sheet').open)$('sheet').showModal()
+  $('sheet').scrollTop=0
+}
+$('dismiss').onclick=()=>$('sheet').close()
+let pendingRate
+$('sheetBody').onclick=e=>{
+  const d=e.target.closest('button')?.dataset
+  if(d?.page)update({offset:q.offset+30*Number(d.page)})
+  if(d?.rate!=null){
+    const row=last.pricing[d.rate]
+    pendingRate={id:row.id,rev:last.priceRev}
+    $('rateModel').textContent=[agentName(row.agent),row.provider,row.model].filter(Boolean).join(' · ')
+    $('reference').textContent=row.model==='gemini-4-neon-b'?'可参考 Neon 的 3 / 0.15 / 15。未证实 Neon-B 同价，默认留空。':''
+    $('fields').innerHTML=['输入','缓存读','输出','缓存写'].map((s,i)=>
+      `<label>${s}<input type="number" required min="${i%2?0:.001}" step=".001" max="10000" value="${row.chosen?.[i]??''}"></label>`).join('')
+    $('clearRate').hidden=!row.saved
+    $('rateError').textContent=''
+    $('rateDialog').showModal()
+  }
+}
+$('cancelRate').onclick=()=>$('rateDialog').close()
+$('clearRate').onclick=()=>saveRate(true)
+$('rateForm').onsubmit=e=>{e.preventDefault();saveRate(false)}
+async function saveRate(clear){
+  $('saveRate').disabled=$('clearRate').disabled=true
+  try{
+    const rates=Array.from($('fields').querySelectorAll('input'),x=>x.valueAsNumber)
+    const result=await request('rate',{...pendingRate,clear,rates})
+    if(!result.ok)throw Error(result.error)
+    $('rateDialog').close()
+    await load()
+  }catch(e){$('rateError').textContent=e.message}
+  finally{$('saveRate').disabled=$('clearRate').disabled=false}
+}
+// Keep the four selects as the source of values and change events. Render the
+// picker inside the frame so Chromium never opens the OS selection window.
+function filterMenus(){
+  const controls=new Map()
+  const menu=document.createElement('div')
+  menu.id='filter-menu'
+  menu.setAttribute('role','listbox')
+  menu.hidden=true
+  document.body.append(menu)
+  let current,active
+  let prefix='',typedAt=0
+
+  function close(){
+    if(!current)return
+    prefix=''
+    const button=controls.get(current)
+    button.setAttribute('aria-expanded','false')
+    button.removeAttribute('aria-activedescendant')
+    menu.hidden=true
+    menu.replaceChildren()
+    current=active=null
+  }
+  function position(){
+    if(!current)return
+    const rect=controls.get(current).getBoundingClientRect()
+    const {clientWidth:w,clientHeight:h}=document.documentElement
+    if(rect.bottom<=0||rect.top>=h)return close()
+    const above=rect.top-12,below=h-rect.bottom-12
+    const width=Math.min(w-16,410),limit=292 // Ten single-line options and panel padding.
+    Object.assign(menu.style,{maxWidth:width+'px',minWidth:Math.min(width,Math.max(174,rect.width))+'px'})
+    const up=below<Math.min(limit,menu.scrollHeight+2)&&above>below
+    menu.style.maxHeight=Math.min(limit,up?above:below)+'px'
+    menu.style.left=Math.max(8,Math.min(rect.left,w-8-menu.offsetWidth))+'px'
+    menu.style.top=(up?rect.top-4-menu.offsetHeight:rect.bottom+4)+'px'
+  }
+  function highlight(row,keyboard){
+    active?.classList.remove('focused')
+    active=row
+    active.classList.toggle('focused',keyboard)
+    controls.get(current).setAttribute('aria-activedescendant',active.id)
+    const top=active.offsetTop-5,bottom=active.offsetTop+active.offsetHeight+5
+    if(top<menu.scrollTop||active.offsetHeight>menu.clientHeight)menu.scrollTop=top
+    else if(bottom>menu.scrollTop+menu.clientHeight)menu.scrollTop=bottom-menu.clientHeight
+  }
+  function populate(keyboard){
+    prefix=''
+    const options=Array.from(current.options)
+    const index=active?options.findIndex(o=>o.value===active.dataset.value):-1
+    menu.replaceChildren(...options.map((o,i)=>{
+      const row=document.createElement('div')
+      row.id='filter-item-'+i
+      row.setAttribute('role','option')
+      row.setAttribute('aria-selected',String(o.selected))
+      row.dataset.value=o.value
+      row.textContent=o.textContent
+      return row
+    }))
+    position()
+    if(current)highlight(menu.children[index<0?current.selectedIndex:index],keyboard)
+  }
+  function open(select,keyboard){
+    close()
+    current=select
+    const button=controls.get(select)
+    button.focus({preventScroll:true})
+    button.setAttribute('aria-expanded','true')
+    menu.setAttribute('aria-label',select.getAttribute('aria-label'))
+    menu.hidden=false
+    menu.scrollTop=0
+    populate(keyboard)
+  }
+  function choose(row){
+    const select=current,value=row.dataset.value
+    close()
+    controls.get(select).focus({preventScroll:true})
+    if(select.value===value)return
+    select.value=value
+    syncLabel(select)
+    select.dispatchEvent(new Event('change',{bubbles:true}))
+  }
+  function syncLabel(select){
+    const button=controls.get(select)
+    button.firstChild.textContent=select.selectedOptions[0]?.textContent??''
+  }
+  function locate(select,key){
+    const now=performance.now()
+    // Extend from the keyboard highlight. A fresh or repeated initial cycles
+    // from the following option, independently of the pointer and selection.
+    const extend=prefix && prefix!==key && now-typedAt<650
+    const text=extend?prefix+key:key
+    const start=active?Array.prototype.indexOf.call(menu.children,active):select.selectedIndex
+    for(let i=0;i<select.length;i++){
+      const index=(start+(extend?0:1)+i)%select.length
+      if(!select.options[index].text.trimStart().toLowerCase().startsWith(text))continue
+      if(!current)open(select,true)
+      if(!current)return false
+      prefix=text
+      typedAt=now
+      highlight(menu.children[index],true)
+      return true
+    }
+    prefix=''
+    return false
+  }
+  for(const select of document.querySelectorAll('#filters select')){
+    const button=document.createElement('button')
+    button.type='button'
+    button.className='filter-toggle'
+    button.setAttribute('role','combobox')
+    button.setAttribute('aria-label',select.getAttribute('aria-label'))
+    button.setAttribute('aria-controls',menu.id)
+    button.setAttribute('aria-expanded','false')
+    button.append(document.createElement('span'))
+    controls.set(select,button)
+    select.hidden=true
+    select.after(button)
+    button.onclick=()=>current===select?close():open(select,false)
+    button.onkeydown=e=>{
+      if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey)return
+      if(e.key==='Tab')return close()
+      if(e.key==='Escape'&&current){e.preventDefault();e.stopPropagation();return close()}
+      if(e.key.length===1&&e.key!==' '){
+        if(locate(select,e.key.toLowerCase()))e.preventDefault()
+        return
+      }
+      if(!['ArrowUp','ArrowDown','Home','End','Enter',' '].includes(e.key))return
+      prefix=''
+      e.preventDefault()
+      if(e.key==='Enter'||e.key===' '){
+        if(!e.repeat)current?choose(active):open(select,true)
+        return
+      }
+      if(!current)open(select,true)
+      if(!current)return
+      const next={Home:menu.firstElementChild,End:menu.lastElementChild,
+        ArrowUp:active.previousElementSibling,ArrowDown:active.nextElementSibling}
+      highlight(next[e.key]||active,true)
+    }
+  }
+  menu.onmousedown=e=>e.preventDefault() // Keep DOM focus on the combobox, including on scrollbar drag.
+  menu.onclick=e=>{if(e.target.matches('[role=option]'))choose(e.target)}
+  function outside(e){
+    if(current&&!controls.get(current).contains(e.target)&&!menu.contains(e.target))close()
+  }
+  document.addEventListener('pointerdown',outside,true)
+  document.addEventListener('focusin',outside)
+  window.addEventListener('blur',close)
+  window.addEventListener('scroll',position)
+  function resize(){
+    position()
+    if(active)highlight(active,active.classList.contains('focused'))
+  }
+  window.addEventListener('resize',resize)
+  new ResizeObserver(resize).observe($('filters'))
+  return ()=>{
+    controls.forEach((button,select)=>syncLabel(select))
+    if(!current)return
+    // The worker may refresh the options while the user is browsing.
+    if(current.length===menu.childElementCount&&Array.from(current.options).every((o,i)=>{
+      const row=menu.children[i]
+      return row.dataset.value===o.value&&row.textContent===o.textContent&&row.getAttribute('aria-selected')===String(o.selected)
+    }))position()
+    else populate(active.classList.contains('focused'))
+  }
+}
+const syncFilters=filterMenus()
+function render(data){
+  const r=data.report,t=r.total
+  last=r
+  if(q.scope==='unknown')q.offset=0
+  q.scope=r.scope
+  $('filters').hidden=false
+  $('worktree').value=q.worktree?'tree':''
+  $('scope').innerHTML=option('all','全部文件夹与成员')+r.state.folders.map(f=>option(f.id,'文件夹 · '+f.name)).join('')+
+    option('loose','未分组')+(r.ambiguousScope?option(q.scope,'旧标识有多个项目，请重新选择'):'')+r.members.map(m=>option(m.key,person(m))).join('')
+  if(![...$('scope').options].some(o=>o.value===q.scope)){q.scope='all';q.offset=0;return load()}
+  $('scope').value=q.scope
+  $('ranges').innerHTML=Object.entries(ranges).map(([k,v])=>`<button data-range="${k}" class="${q.range===k?'active':''}">${v}</button>`).join('')
+  $('dates').hidden=q.range!=='custom'
+  $('from').value=r.requestedFrom;$('to').value=r.to
+  const agents=new Set(r.available.map(a=>a.agent)),models=new Set(r.available.filter(a=>!q.agent||a.agent===q.agent).flatMap(a=>a.models))
+  if(q.agent) agents.add(q.agent)
+  if(q.model) models.add(q.model)
+  for(const [k,list,name] of [['agent',agents,'Agent'],['model',models,'模型']]){
+    $(k).innerHTML=option('','全部 '+name)+[...list].sort().map(s=>option(s,k==='agent'?agentName(s):s)).join('')
+    $(k).value=q[k]
+  }
+  syncFilters()
+  const undated=data.issues.filter(x=>x.kind.includes('无请求时间')).reduce((s,x)=>s+x.n,r.unknownTime)
+  const since='仅统计已归属用量（含未分组） · '+(r.start?'统计起点 '+esc(r.start.day)+' 00:00 · 按本地事件日筛选':'未找到可靠统计起点，暂不汇总')
+  $('content').innerHTML='<p id="since" class="note">'+since+(undated?' · '+num(undated)+' 条时间不明，未计入':'')+'</p>'+metric(t)+overview(t)+
+    (t.n?chart(r):'<div class="box">'+(!r.start?'无法确认统计起点，请检查本机原生统计后刷新。':r.to&&r.to<r.start.day?'所选日期早于统计起点，记录未纳入。':'此范围没有已归属的用量。请检查日期、来源或文件夹成员。')+'</div>')+
+    `<div class="pair">${rank('按模型',r.models,'model',t.total)}${rank('按成员 · Agent 小计',r.people,'scope',t.total)}</div>
+    <div class="pair">${rank('按 Agent',r.agents,'agent',t.total)}${rank('同范围全部文件夹',r.parts,'scope',r.global.total)}</div>`
+  if($('plot')) $('plot').scrollLeft=$('plot').scrollWidth
+  if($('sheet').open) showSheet($('sheet').dataset.mode)
+}
+
+function disabled(wait) {
+  $('more').disabled=$('refresh').disabled=wait
+  $('manage').disabled=$('create').disabled=!last||wait
+}
+async function load(refresh=false,open=false,rebuild=false){
+  clearTimeout(timer)
+  const id=++seq
+  disabled(true)
+  try {
+    const data=await request('view',{...q,refresh,open,rebuild})
+    if(id!==seq) return
+    if(data.error) throw Error(data.error)
+    const p=data.progress
+    $('updated').textContent=data.at?'数据截至 '+new Date(data.at).toLocaleString('zh-CN')+' · '+coverage(data):'离线扫描 · 不读取云端用量'
+    $('status').innerHTML=data.running?`${data.queued?'全量重建已排队 · 正在刷新':data.rebuilding?'正在全量重建':'正在扫描'} ${esc(agentName(p.agent))}　${p.done} / ${p.total} ${data.report?'· 显示上次快照':''}<div class="progress"><i style="width:${100*p.done/(p.total||1)}%"></i></div>`:
+      data.failed?(data.decodeFailed?'计量记录损坏，修复后请刷新。':'未能完整读取，请检查来源或稍后刷新。')+(data.report?'保留上次快照和截至时间。':''):
+      [data.limited?'宿主清单不完整，已结合本机身份快照。':'',data.volatile?'本次结果仅在内存中，缓存写入失败。':'',data.growing?'扫描期间有新增记录，下次刷新纳入。':'',
+       data.report?.pending.length?'旧标识对应多个项目，未自动归组。请在管理分组中选择对应项目。':'',
+       data.report?.duplicates.length?esc(data.report.duplicates.length)+' 个成员在多个文件夹中，暂计入未分组。请在管理分组中选择目标文件夹，勾选冲突成员并保存。':''].filter(Boolean).join(' ')
+    if(data.report) render(data)
+    disabled(data.running)
+    if(data.running) timer=setTimeout(()=>load(),850)
+  } catch(e) {
+    if(seq!==id) return
+    $('status').textContent='无法显示 · '+e.message
+    $('sheet').close()
+    $('rateDialog').close()
+    $('content').innerHTML=''
+    disabled(false)
+  }
+}
+function update(patch){
+  Object.assign(q,{offset:0},patch)
+  load()
+}
+$('refresh').onclick=()=>load(true)
+$('more').onclick=()=>$('rebuildDialog').showModal()
+$('cancelBuild').onclick=()=>$('rebuildDialog').close()
+$('rebuild').onclick=()=>{$('rebuildDialog').close();load(false,false,true)}
+$('reset').onclick=()=>{q=defaults();load()}
+for(const k of ['worktree','agent','scope','model','from','to']){
+  $(k).onchange=()=>update({[k]:k==='worktree'?!!$(k).value:$(k).value,...(k==='agent'?{model:''}:{})})
+}
+document.querySelector('main').addEventListener('click',e=>{
+  const d=e.target.closest('button')?.dataset
+  if(!d)return
+  if(d.range) update(d.range==='custom'?{range:d.range,from:$('from').value||date(new Date()),to:$('to').value||date(new Date())}:{range:d.range})
+  if(d.day) update({range:'custom',from:d.day,to:d.day})
+  if(d.scope) update({scope:d.scope})
+  if(d.agent) update({agent:d.agent,model:''})
+  if(d.model) update({model:d.model})
+  if(d.sheet) showSheet(d.sheet)
+})
+let draft
+function openFolder(id=''){
+  const {state,members}=last
+  const f=state.folders.find(x=>x.id===id)
+  draft={id:f?.id,rev:state.rev}
+  $('dialogTitle').textContent=f?'管理分组':'新建文件夹'
+  const pending=last.pending
+  $('choose').innerHTML=option('','＋ 新建文件夹')+state.folders.map(x=>option(x.id,x.name+(pending.some(p=>x.keys.includes(p.key))?' · 待确认':''))).join('')
+  $('choose').value=f?.id||''
+  $('choose').hidden=!state.folders.length
+  $('remove').hidden=!f
+  $('remove').textContent='删除文件夹'
+  $('name').value=f?.name||''
+  $('feedback').textContent=''
+  $('find').value=''
+  const conflicts=pending.filter(p=>f?.keys.includes(p.key)).map(p=>{
+    const choices=p.choices.map(key=>{
+      const member=members.find(m=>m.key===key)
+      return option(key,person(member)+' · '+member.id)
+    }).join('')
+    return `<label><span>旧标识对应多个项目<small>${esc(JSON.parse(p.key)[2])}</small>
+      <select data-old="${esc(p.key)}" aria-label="确认旧项目归属">${option('','保留原标识，暂不归组')}${choices}${option('remove','移除此旧标识')}</select></span></label>`
+  }).join('')
+  $('choices').innerHTML=conflicts+members.map(m=>{
+    const groups=state.folders.filter(x=>x.keys.includes(m.key))
+    const conflict=last.duplicates.includes(m.key)
+    const checked=!conflict&&f?.keys.includes(m.key)
+    return `<label><input type="checkbox" value="${esc(m.key)}" ${checked?'checked':''} ${m.missing&&!checked?'disabled':''}>
+    <span>${esc(person(m))}<small>${esc(m.host)} · ${esc(m.id)} · ${conflict?'分组冲突，待选择 · ':''}${esc(groups.map(x=>x.name).join(' / ')||'未分组')}</small></span></label>`
+  }).join('')||'<small>还没有可识别的 Bot 或项目，可先保存空文件夹。</small>'
+  if(!$('editor').open) $('editor').showModal()
+  $('name').focus()
+}
+$('choose').onchange=()=>openFolder($('choose').value)
+$('find').oninput=()=>{
+  for(const label of $('choices').querySelectorAll('label')) label.hidden=!label.textContent.toLowerCase().includes($('find').value.trim().toLowerCase())
+}
+$('create').onclick=()=>openFolder()
+$('manage').onclick=()=>openFolder(last.state.folders.find(f=>f.id===q.scope)?.id||last.state.folders[0]?.id)
+$('close').onclick=()=>$('editor').close()
+$('remove').onclick=()=>{
+  if(draft.confirm) return save(true)
+  draft.confirm=true
+  $('feedback').textContent='只解除分组，保留所有成员、项目和用量。'
+  $('remove').textContent='确认删除'
+}
+$('form').onsubmit=e=>{e.preventDefault();save(false)}
+async function save(remove) {
+  $('save').disabled=$('remove').disabled=true
+  try {
+    const keys=Array.from($('choices').querySelectorAll('input:checked'),c=>c.value)
+    const resolve=[]
+    for(const control of $('choices').querySelectorAll('select[data-old]')){
+      const key=control.dataset.old
+      if(!control.value) keys.push(key)
+      else resolve.push({key,target:control.value==='remove'?null:control.value})
+    }
+    const result=await request('save',{...draft,keys,resolve,remove,name:$('name').value})
+    if(!result.ok) throw Error(result.error)
+    $('editor').close()
+    update({scope:result.id})
+  } catch(e) {$('feedback').textContent=e.message}
+  finally {$('save').disabled=$('remove').disabled=false}
+}
+// A blank custom editor only hosts the dashboard. No document content is saved or modified.
+window.orca?.document?.session?.().catch(()=>{})
+window.orca.plugin.on?.('usageChanged',()=>load())
+load(false,true)

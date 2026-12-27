@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenFjord（鲸湾）</title>
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<main>
+<header><div><h1>TokenFjord · 鲸湾</h1><small id="updated">正在连接本机计量源…</small></div>
+<div class="tools"><button id="refresh">↻ 刷新</button><button id="more" aria-label="更多刷新选项" title="全量重建选项">⋯</button><button id="manage">管理分组</button><button class="primary" id="create">＋ 新建文件夹</button></div></header>
+<small id="narrow">从标签栏「+」打开「TokenFjord · 宽版」</small>
+<div id="status" role="status"></div>
+<section id="filters" hidden>
+<div class="tools">
+<select aria-label="用量范围" id="worktree"><option value="">本机已归属（含 Bot）</option><option value="tree">仅 Orca 工作树</option></select>
+<select aria-label="文件夹或成员" id="scope"></select>
+<select aria-label="Agent" id="agent"></select><select aria-label="模型" id="model"></select>
+</div>
+<div class="tools"><div id="ranges"></div><span id="dates" hidden><input type="date" aria-label="起始日" id="from"> 至 <input type="date" aria-label="结束日" id="to"></span><button id="reset">重置</button></div>
+</section>
+<div id="content"></div>
+</main>
+<dialog id="rebuildDialog" aria-labelledby="rebuildTitle">
+<h2 id="rebuildTitle">全量重建缓存？</h2>
+<p>将重新读取本机全部计量文件，可能耗时较长。分组、补价和统计起点保持不变。</p>
+<div class="line"><button autofocus id="cancelBuild">取消</button><button id="rebuild">全量重建</button></div>
+</dialog>
+<dialog id="editor"><form id="form">
+<div class="line"><h2 id="dialogTitle">管理分组</h2><button type="button" id="close" aria-label="关闭">×</button></div>
+<select id="choose" aria-label="要管理的文件夹"></select>
+<label>名称<input id="name" required maxlength="40" placeholder="文件夹名称"></label>
+<label>成员<input id="find" placeholder="搜索 Bot、项目或 ID"></label>
+<small>勾选会把成员从原组移入，取消勾选会移出本组。换组后所有历史一同重算。</small>
+<div id="choices"></div>
+<div id="feedback" role="alert"></div>
+<div class="line"><button type="button" id="remove">删除文件夹</button><button class="primary" id="save">保存分组</button></div>
+</form></dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle">
+<div class="line"><h2 id="sheetTitle"></h2><button id="dismiss" aria-label="关闭">×</button></div>
+<div id="sheetBody"></div>
+</dialog>
+<dialog id="rateDialog">
+<form id="rateForm">
+<div class="line"><h2>本地补价</h2><button id="cancelRate" type="button" aria-label="关闭">×</button></div>
+<b id="rateModel"></b><small>USD / 百万 Token · 固定价，仅补此来源及型号的缺价事件。输入和输出须为正数，最多三位小数。</small>
+<small id="reference"></small>
+<div id="fields"></div>
+<div role="alert" id="rateError"></div>
+<div class="line"><button id="clearRate" type="button">清除补价</button><button id="saveRate" class="primary">保存费率</button></div>
+</form>
+</dialog>
+<script src="view.js"></script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+# TokenFjord（鲸湾）
+
+[English](README.md) · Windows 版 Orca · 0.4.6
+
+哪一天的 Token 用量突然增加了？哪个项目、Bot 或模型贡献最多？鲸湾读取本机计量记录，按 Orca 身份归属用量，估算对应的 API 费用（美元）。界面使用简体中文。
+
+![宽版显示七天用量、输入输出分项、模型排行与项目费用](docs/overview.png)
+
+*所有截图均在隔离浏览器中使用插件界面渲染，项目、Bot 和计量事件均为虚构数据。*
+
+## 从 GitHub 安装
+
+需要 Windows 桌面版 **Orca 1.4.321 或更高版本**，使用本机默认配置。读取逻辑针对 1.4.321 的数据库结构，Orca 或 Agent 升级后统计范围可能变化。请在「设置 → 插件」开启插件功能，并确认宿主机可使用 Orca CLI 和 Git。无需构建、安装依赖或填写 API 密钥。
+
+**批准前请先查看 [Worker 源码](worker.mjs)和下文的访问范围。** 在 Orca 终端中运行
+
+```sh
+orca plugin install bearbrick/orca-tokenfjord@main --json
+```
+
+首次安装通常返回 `approval_required`（退出码 3）。核对仓库、提交、发布者 `bearbrick`、界面入口和权限。确认信任后，原样运行 `error.data.command` 给出的带批准指纹的命令。Orca 会固定到本次解析的提交。需要更新到 `main` 最新提交或卸载时，按需选择下面一条命令。
+
+```sh
+orca plugin update bearbrick.tokenfjord --json
+orca plugin uninstall bearbrick.tokenfjord --json
+```
+
+从 Git 安装的身份是 `bearbrick.tokenfjord`，检查本地文件夹时显示 `local.tokenfjord`。建议只选一种安装方式。各身份独立保存数据，不导入早期本地版本的分组、补价、统计起点或缓存。宽版使用独立的 `.tokenfjord` 扩展名。
+
+## 怎样查看用量
+
+- **快速查看**　在右侧栏打开 **TokenFjord**，也可运行 `orca plugin open bearbrick.tokenfjord --panel usage --json`。首次扫描可能较慢。默认显示含今天在内的最近七个本地自然日。
+- **查找用量高峰**　在标签栏选择「+ → TokenFjord · 宽版」。宽版在未命名编辑器中打开，无需保存文件。点击柱形查看当天，再点模型或成员排行缩小范围。「明细」列出计量事件，「重置」恢复默认筛选。
+- **合并查看相关工作**　点「新建文件夹」将项目和 Bot 放在一起。「管理分组」中移动成员会一并重算历史，删除文件夹会保留成员与用量。所有文件夹加「未分组」等于已归属总量。切换到「仅 Orca 工作树」可排除只在 Bot 文件夹中发生的用量。
+
+| 侧栏筛选 Agent | 把项目和 Bot 放在同一组 |
+| --- | --- |
+| ![侧栏已选 Gemini](docs/sidebar.png) | ![管理分组时勾选项目和 Bot](docs/folders.png) |
+
+## 统计口径
+
+**Agent** 表示计量来源，**模型** 表示事件中记录的具体型号。同一个来源可以使用多种模型。
+
+| Agent | 本机计量依据 | 计价范围 |
+| --- | --- | --- |
+| Codex | 活跃及归档的 rollout JSONL，含 Zstandard 压缩文件 | 部分 GPT 型号。对累计用量求差分、排除重复回放，仅为能核实的请求用量计价。 |
+| Claude | Claude Code 项目 JSONL | 部分 Claude 型号，含缓存读取和时长明确的缓存写入。 |
+| Gemini | Antigravity CLI 会话数据库，内部标识为 `AGY` | Gemini 4 Neon、Hydrogen 及可识别的 Claude 型号。未接入独立 Gemini CLI。 |
+| OpenCode | 两种受支持的 SQLite 结构中的助手消息 | 优先使用消息中有效的正数金额，否则按明确的提供方与型号匹配内置费率或本地补价。 |
+
+通过 OpenCode 调用 **DeepSeek** 时，符合条件的用量计入 OpenCode，模型按记录显示。没有内置 DeepSeek 费率，也未接入独立的 DeepSeek Harness（dsh/ACP）。
+
+**归属依据**　优先通过原生会话 ID 关联本机工作区、项目和 Bot 会话。派工 Worker 有明确项目时归到自己的项目。缺少直接映射时，只接受唯一且完全匹配的本机根目录。同名或仅路径前缀一致不足以确认归属。证据缺失或冲突、日志已删除、仅在远端发生的活动都可能造成缺口。在 Orca 外使用相同本机根目录的活动也可能被计入。
+
+**统计起点**　成功扫描时，根据本机 `orca-stats.json` 的 `aggregates.firstEventAt` 确定首次事件所在日，保存当地零点。后续优先使用已保存的起点。两者都没有可靠依据时暂停汇总，请检查 Orca 原生统计后点「刷新」。扫描会先处理历史差分和去重，再按起点与所选日期的交集汇总。
+
+**费用估算**　总 Token = 输入（含缓存读写）＋ 输出（含可识别的推理），无需再加缓存和推理。[内置费率](pricing.mjs)采用 Orca 1.4.321 与 [Google AI Studio](https://aistudio.google.com/docs/pricing) 的价格快照。价格会变化，订阅、折扣与实际账单也可能有差异。「未计价」表示保留 Token 但金额未知，`*` 仅表示已知小计。可在「费率 → 补价」按每百万 Token 的美元价格填写未缓存输入、缓存读、输出、缓存写四项。保存后只重算同一来源、提供方和型号下可补价的历史缺口。
+
+## 权限和本地数据
+
+**可信 Worker（`trusted-worker`）以当前操作系统账户的权限运行。** Orca 的两项授权为 `workspace:read`（查询项目及工作区清单）和 `storage:own`（保存分组、补价和起点）。这些授权不会限制 Node 进程直接访问文件的能力。插件自身不发起网络请求。
+
+- 优先采用 `ORCA_USER_DATA_PATH`，Windows 默认数据目录为 `%APPDATA%\orca`。读取本机统计文件，以只读方式查询 `profiles/local-default/profile-state.db`、`orchestration.db` 和 `agent-session-domain.db` 中的身份依据。检查用户目录下的 `.codex`、`.claude`、`.gemini/antigravity-cli`、`.local/share/opencode` 和 Orca 托管账户下受支持的计量目录。详见[来源发现](scan.mjs)和[身份匹配](identity.mjs)。
+- JSONL 记录可能包含对话，解析时会经过内存。Worker 不在索引里保存消息正文，也不将正文发给面板。实际界面中的名称、ID、模型和金额仍可能敏感。
+- Worker 在 Orca 数据目录下的 `plugins-data/tokenfjord/<模块摘要>/usage-v1.bin` 保存压缩索引。子目录名由模块 URL 计算，移动副本后可能重新扫描。索引包含时间、模型或提供方标签、计数、计价依据、读取位置和标识摘要。摘要没有加密作用，请将缓存视作私有数据。
+- 「刷新」检查增量，「⋯ → 全量重建」重新读取来源，保留分组、补价和统计起点。扫描失败时可能仍显示上次快照，请检查数据截至时间。如需清除残留缓存，请先停止 Worker，只删除对应目录中的 `usage-v1.bin` 和可能存在的 `usage-v1.bin.next`。
+
+## 验证源码
+
+使用 Node.js 24.4 或更高版本和 Orca CLI，在仓库根目录运行
+
+```sh
+orca plugin validate . --json
+orca plugin inspect . --json
+orca plugin check . --json
+node --test
+```
+
+检查与测试可执行本地代码，请先审阅源码。测试使用合成数据和临时存储。HTML 编辑器只做静态检查。安装后可在两个入口选择相同日期和筛选条件，比对汇总值，再切换 Agent 确认模型选项随之变化。
+
+[MIT 许可证](LICENSE) · [第三方参考与许可声明](NOTICE)

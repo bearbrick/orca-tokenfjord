@@ -1,0 +1,16 @@
+.orca/
+node_modules/
+coverage/
+*.log
+*.jsonl
+*.jsonl.zst
+*.db
+*.db-*
+*.sqlite*
+usage-v1.bin*
+orca-stats.json
+*.tokenfjord
+.env
+.env.*
+.DS_Store
+Thumbs.db

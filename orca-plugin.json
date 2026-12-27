@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 2,
+  "id": "tokenfjord",
+  "name": "TokenFjord（鲸湾）",
+  "version": "0.4.6",
+  "description": "在本机按项目、Bot、Agent 和模型汇总 Token 用量，估算 API 等效费用（美元）。可用自建文件夹合并查看多个项目和 Bot。",
+  "engines": {"orca": ">=1.4.321"},
+  "execution": "trusted-worker",
+  "main": "worker.mjs",
+  "capabilities": [{"kind":"workspace:read"},{"kind":"storage:own"}],
+  "contributes": {
+    "panels": [{"id":"usage","title":"TokenFjord","entry":"index.html","icon":"bar-chart-3","ui":"html"}],
+    "customEditors": [{"id":"dashboard","title":"TokenFjord","extensions":[".tokenfjord"],"priority":"default","entry":"index.html"}],
+    "newFiles": [{"id":"wide","title":"TokenFjord · 宽版","extension":".tokenfjord"}]
+  }
+}
