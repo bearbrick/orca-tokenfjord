@@ -36,6 +36,22 @@ test('五个来源共用起点，按成员、分组、模型、工作树筛选�
   assert.equal(report(custom('2024-03-11')).available.length,0)
 })
 
+test('历史项目候选看有效用量，独立于成员和分组选择，不修改快照',()=>{
+  const archives=['a','b','c','d'].map(key=>({key,type:'project',historical:true,name:'同名'}))
+  const data={...snapshot,members:archives,rows:[...rows,
+    {...rows[1],owner:'c',total:0,input:0},{...rows[1],owner:'d',at:null}]}
+  const flags=(scope,filters={},choice=all)=>query(data,folders,{range:'all',scope,...filters},at,undefined,choice)
+    .members.map(m=>m.hasUsage)
+  for(const scope of ['all','g-1','loose','a','b']){
+    assert.deepEqual(flags(scope),[true,true,false,false])
+    assert.deepEqual(flags(scope,{worktree:true}),[true,false,false,false])
+    assert.deepEqual(flags(scope,{},custom(start.day)),[false,true,false,false])
+    assert.deepEqual(flags(scope,{agent:'other'}),[false,false,false,false])
+    assert.deepEqual(flags(scope,{model:'other'}),[false,false,false,false])
+  }
+  assert.ok(archives.every(m=>!('hasUsage' in m)))
+})
+
 test('自然日含首尾，取临时日期范围与持久起点的交集，跨夏令时按日计',()=>{
   const before={range:'custom',from:'2024-03-01',to:'2024-03-09'}
   assert.equal(report(undefined,before).total.total,0)

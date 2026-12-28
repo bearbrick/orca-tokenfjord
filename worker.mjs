@@ -1,4 +1,6 @@
 import {readFileSync} from 'node:fs'
+import {registerCards,artifactClient} from './share.mjs'
+import {freshness,timeZone} from './annual.mjs'
 import {watchToday} from './status.mjs'
 import {settings,validRates,rateId,canFill} from './pricing.mjs'
 import {incremental,storedRateId} from './incremental.mjs'
@@ -10,7 +12,7 @@ const {version}=JSON.parse(readFileSync(new URL('./orca-plugin.json',import.meta
 // Orca validates replies before serialization, including progress without a snapshot.
 const jsonReply=value=>JSON.parse(JSON.stringify(value))
 
-export function connect(orca,build=incremental) {
+export function connect(orca,build=incremental,client=artifactClient()) {
   let snapshot, running=false, progress,failed=false, writes=Promise.resolve()
   let queued=false,rebuilding=false,decodeFailed=false,stopped=false
   const read=async()=>restore(await orca.storage.get('folders.v1')).state
@@ -51,7 +53,11 @@ export function connect(orca,build=incremental) {
     }
     snapshot=s
   }
-  let bar
+  let bar,scanZone
+  registerCards(orca.panels,()=>({
+    snapshot,state:stopped||failed?'failed':running?'loading':!snapshot?'loading':
+      scanZone!==timeZone()?'stale':freshness(snapshot,Date.now())
+  }),tracking,prices,client)
   const resident={}
   function start(force=false,background=false) {
     if(stopped)return
@@ -61,6 +67,7 @@ export function connect(orca,build=incremental) {
       return
     }
     const previous=snapshot,wasFailed=failed
+    scanZone=timeZone()
     bar?.begin()
     running=true
     rebuilding=force

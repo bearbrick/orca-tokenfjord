@@ -1,6 +1,6 @@
 # <img src="docs/icon.png" alt="" width="48"> TokenFjord（鲸湾）
 
-[English](README.md) · Windows 版 Orca · 1.0.1
+[English](README.md) · Windows 版 Orca · 1.0.2
 
 哪一天的 Token 用量突然增加了？哪个项目、Bot 或模型贡献最多？鲸湾读取本机计量记录，按 Orca 身份归属用量，估算对应的 API 费用（美元）。支持简体中文和英文。「自动」优先采用 Orca 语言，宿主未提供时采用浏览器语言。在顶部选择「中文」或「English」即可保存本机偏好，两个入口在打开时读取。系统日期选择器可能沿用操作系统语言。
 
@@ -15,7 +15,7 @@
 **批准前请先查看 [Worker 源码](worker.mjs)和下文的访问范围。** 在 Orca 终端中运行
 
 ```sh
-orca plugin install bearbrick/orca-tokenfjord@v1.0.1 --json
+orca plugin install bearbrick/orca-tokenfjord@v1.0.2 --json
 ```
 
 首次安装通常返回 `approval_required`（退出码 3）。核对仓库、提交、发布者 `bearbrick`、界面入口和权限。确认信任后，原样运行 `error.data.command` 给出的带批准指纹的命令。Orca 会固定到本次解析的提交。从版本标签安装后，更新命令会跟随最新版本标签。同仓库且授权未变的更新可能直接执行新代码，请先审阅变更。需要更新或卸载时，按需选择下面一条命令。
@@ -38,6 +38,12 @@ orca plugin uninstall bearbrick.tokenfjord --json
 | 侧栏筛选 Agent | 分组和费率 |
 | --- | --- |
 | ![中文侧栏展开 Agent 菜单，英文侧栏选中 DeepSeek](docs/sidebar.png) | ![分组中的三个成员与不同模型的 API 费率](docs/folders.png) |
+
+## 分享年度卡片
+
+在侧栏或宽版点击分享图标，默认显示「鲸跃峡湾」。选择「像素派对」即可查看模型占比和分时用量。起点取本机当年元旦和已设统计起点中较晚的一天，截止到已完成的快照。卡片忽略临时筛选，仅使用现有账本中已归属的正用量。会话按 Agent 和原生会话标识去重。超过 62 天改用月趋势。并列峰值和最长连用取最早的一次。只显示精确匹配内置公开型号的前三名，其余合并。卡片不含费用、项目、Bot 名称、会话标识或日志。
+
+「保存 PNG」会打开 Orca 桌面保存框，导出 1600 × 1000 图片。预览和保存都在本机完成。如需公开链接，先核对选中的卡片，点「通过 Orca 公开分享」，再确认发布到 Orca Artifacts。任何持链接的人都能查看和转发。关闭窗口不能中止已确认的发布。若结果不明，请先检查 Orca 工件，避免重复发布。可用 `orca artifacts list --json` 查询、`orca artifacts delete <id> --json` 撤销链接。已保存的副本无法收回。
 
 ## 统计口径
 
@@ -69,13 +75,13 @@ orca plugin uninstall bearbrick.tokenfjord --json
 
 ## 权限和本地数据
 
-**可信 Worker（`trusted-worker`）以当前操作系统账户的权限运行。** Orca 的两项授权为 `workspace:read`（查询项目及工作区清单）和 `storage:own`（保存语言、分组、补价和起点）。这些授权不会限制 Node 进程直接访问文件的能力。插件自身不发起网络请求。
+**可信 Worker（`trusted-worker`）以当前操作系统账户的权限运行。** Orca 的两项授权为 `workspace:read`（查询项目及工作区清单）和 `storage:own`（保存语言、分组、补价和起点）。这些授权不会限制 Node 进程直接访问文件的能力。用量统计和预览均可离线使用。仅在明确确认公开分享后，Worker 才调用宿主提供的打包版 Orca CLI，以当前 Orca 账号发布只含卡片的自包含 HTML，受设备与团队策略限制。命令结束后 Worker 清理临时文件。发布记录由 Orca 管理。宿主未提供启动器时仍可保存 PNG。
 
 - **后台活动**　启用插件后，即使两个视图均关闭，Orca 仍会保持 Worker 运行。启动时扫描，约每五分钟检查本机变化，到本机午夜或休眠错过刷新后重新检查。后台与面板共用扫描队列，复用未变化的数据并跳过不必要的缓存写入。状态栏读数十分钟后过期。连续三次扫描或缓存失败会暂停自动重试，可在面板点「刷新」。停用插件即可停止后台活动。
 - 优先采用 `ORCA_USER_DATA_PATH`，Windows 默认数据目录为 `%APPDATA%\orca`。读取本机统计文件，以只读方式查询 `profiles/local-default/profile-state.db`、`orchestration.db` 和 `agent-session-domain.db` 中的身份依据。检查用户目录下的 `.codex`、`.claude`、`.gemini/antigravity-cli`、`.local/share/opencode`、`.dsh/sessions` 和 Orca 托管账户下受支持的计量目录。自定义路径仅在 Worker 实际收到对应变量时生效。[Orca 1.4.321 的 Worker 环境变量白名单](https://github.com/stablyai/orca/blob/c1a350d99a4b432f682ab13b661423512e06d585/src/main/plugins/workers/parent-process/plugin-worker-env.ts#L50-L119)未包含 `DSH_HOME`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_DATA_HOME` 和 `OPENCODE_DB`。仅在终端设置 `DSH_HOME` 不会改变桌面插件的读取路径。宿主透传该变量时只接受绝对路径。无需读取凭据文件。详见[来源发现](scan.mjs)和[身份匹配](identity.mjs)。
 - JSONL 记录可能包含对话，解析时会经过内存。Worker 不在索引里保存消息正文，也不将正文发给面板。实际界面中的名称、ID、模型和金额仍可能敏感。
 - Worker 在 Orca 数据目录下的 `plugins-data/tokenfjord/<模块摘要>/usage-v1.bin` 保存压缩索引。子目录名由模块 URL 计算，移动副本后可能重新扫描。索引包含时间、模型或提供方标签、计数、计价依据、读取位置和标识摘要。摘要没有加密作用，请将缓存视作私有数据。
-- 「刷新」复用未变化的计量数据，变化的 dsh 日志会从头重读以核对分叉和重试。「⋯ → 全量重建」重新读取来源，保留分组、补价和统计起点。扫描失败时可能仍显示上次快照，请检查数据截至时间。如需清除残留缓存，请先停止 Worker，只删除对应目录中的 `usage-v1.bin` 和可能存在的 `usage-v1.bin.next`。
+- 「刷新」复用未变化的计量数据，变化的 dsh 日志会从头重读以核对分叉和重试。「重建统计」经确认后会重读本机全部用量日志并重建计量缓存，保留分组、设置和原始日志。扫描失败时可能仍显示上次快照，请检查数据截至时间。如需清除残留缓存，请先停止 Worker，只删除对应目录中的 `usage-v1.bin` 和可能存在的 `usage-v1.bin.next`。
 
 ## 验证源码
 

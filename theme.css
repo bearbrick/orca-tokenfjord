@@ -43,14 +43,21 @@ header,.line,#filters{justify-content:space-between}
  border-color:color-mix(in srgb,var(--dim) 42%,var(--edge))
 }
 .filter-toggle:focus-visible{outline:2px solid var(--orca-ring,var(--dim));outline-offset:1px}
-#filter-menu{
- position:fixed;z-index:10;width:max-content;padding:5px;overflow:auto;overscroll-behavior:contain;
+#filter-popup{
+ position:fixed;z-index:10;width:max-content;display:flex;flex-direction:column;
  font-size:13px;line-height:18px;user-select:none;border-radius:11px;border:1px solid var(--edge);
  color:var(--orca-popover-foreground,var(--fg));
  background:var(--orca-popover,color-mix(in srgb,var(--bg) 96%,var(--fg)));
  box-shadow:0 10px 26px #070b153d,0 2px 6px #070b151a
 }
-.light #filter-menu{background:var(--orca-popover,var(--card));box-shadow:0 8px 24px #1720321f,0 2px 5px #1720320d}
+.light #filter-popup{background:var(--orca-popover,var(--card));box-shadow:0 8px 24px #1720321f,0 2px 5px #1720320d}
+#filter-menu{position:relative;padding:5px;overflow:auto;overscroll-behavior:contain}
+#filter-history{
+ flex:none;background:transparent;border:0;border-top:1px solid var(--edge);border-radius:0 0 10px 10px;
+ text-align:left;color:var(--accent);font:inherit;padding:7px 15px;overflow-wrap:anywhere
+}
+#filter-history:hover{background:var(--fill)}
+#filter-history:focus-visible{outline-offset:-3px}
 #filter-menu [role=option]{
  display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;
  padding:5px 10px;border-radius:6px;overflow-wrap:anywhere;color:color-mix(in srgb,currentColor 80%,var(--dim))
@@ -93,12 +100,22 @@ header,.line,#filters{justify-content:space-between}
 
 .warning,#feedback{color:var(--tip)}
 .record{border-top:1px solid var(--edge);padding:10px 0;overflow-wrap:anywhere}
-dialog{width:min(520px,96vw);max-height:95vh;color:inherit}
+html:has(dialog[open]){overflow:hidden;scrollbar-gutter:stable}
+dialog{width:min(520px,96vw);max-height:95vh;color:inherit;overflow:clip}
+dialog[open]{display:flex;flex-direction:column;gap:12px}
+dialog>.line{flex:none;flex-wrap:nowrap}
+dialog>.line button{flex:none}
+/* Only the body scrolls. Leave room for focus rings and the scrollbar. */
+.dialog-body{overflow:auto;overscroll-behavior:contain;margin:-4px -12px;padding:4px 12px}
+.dialog-body:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 dialog::backdrop{background:#080c168a}
 form{display:grid;gap:12px}
 form label{display:flex;gap:8px;align-items:center;font-size:13px}
 form label input{flex:1}
-#choices{overflow:auto;max-height:42vh}
+/* On short screens keep the whole form scrollable instead of nesting scroll areas. */
+@media(min-height:450px){
+ #choices{overflow:auto;overscroll-behavior:contain;max-height:42vh}
+}
 #choices label{cursor:pointer;border-bottom:1px solid var(--edge);padding:8px 3px;overflow-wrap:anywhere}
 #choices input{flex:none}
 #remove{color:#e47f79}
@@ -127,23 +144,22 @@ form label input{flex:1}
 .day{flex-basis:68px}
 .day .money{display:block;font-size:12px}
 #sheet{width:min(570px,96vw);max-height:86vh;font-size:13px}
-#sheetBody{margin-top:12px}
 .record button{display:block;margin-top:5px}
 #fields{display:grid;gap:9px;grid-template-columns:repeat(2,minmax(0,1fr))}
 #fields label{display:grid;gap:3px}
 #rateError{color:var(--tip)}
 .ranks{padding-right:5px;overflow-x:hidden}
 .ranks:focus-visible,.rank:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-:is(html,.ranks,.plot,#sheet,#choices,#filter-menu)::-webkit-scrollbar{width:10px;height:10px;background:transparent}
-:is(html,.ranks,.plot,#sheet,#choices,#filter-menu)::-webkit-scrollbar-button{display:none;width:0;height:0}
-:is(html,.ranks,.plot,#sheet,#choices,#filter-menu)::-webkit-scrollbar-track{background:transparent}
-:is(html,.ranks,.plot,#sheet,#choices,#filter-menu)::-webkit-scrollbar-thumb{
+:is(html,.ranks,.plot,.dialog-body,#choices,#filter-menu)::-webkit-scrollbar{width:10px;height:10px;background:transparent}
+:is(html,.ranks,.plot,.dialog-body,#choices,#filter-menu)::-webkit-scrollbar-button{display:none;width:0;height:0}
+:is(html,.ranks,.plot,.dialog-body,#choices,#filter-menu)::-webkit-scrollbar-track{background:transparent}
+:is(html,.ranks,.plot,.dialog-body,#choices,#filter-menu)::-webkit-scrollbar-thumb{
  border:2px solid transparent;border-radius:99px;min-height:28px;
  background:color-mix(in srgb,var(--dim) 48%,transparent) padding-box
 }
-:is(html,.ranks,.plot,#sheet,#choices,#filter-menu)::-webkit-scrollbar-thumb:hover{background:var(--dim) padding-box}
+:is(html,.ranks,.plot,.dialog-body,#choices,#filter-menu)::-webkit-scrollbar-thumb:hover{background:var(--dim) padding-box}
 @supports not selector(::-webkit-scrollbar){
- html,.ranks,.plot,#sheet,#choices,#filter-menu{scrollbar-width:thin;scrollbar-color:var(--dim) transparent}
+ html,.ranks,.plot,.dialog-body,#choices,#filter-menu{scrollbar-width:thin;scrollbar-color:var(--dim) transparent}
 }
 @media(max-width:630px){
  .costbar{padding:10px 13px;gap:5px}
@@ -218,10 +234,6 @@ dialog,form,form label,form label span{min-width:0;overflow-wrap:anywhere}
 
 .light #remove{color:#b22239}
 @media(max-width:480px){
- header>.tools{display:grid;grid-template-columns:1fr 1fr auto;gap:5px}
- header>.tools #languageToggle{width:100%}
- header>.tools #create{grid-column:span 2}
- header>.tools #more{min-width:36px}
  #filters .tools:first-child{grid-template-columns:repeat(2,minmax(0,1fr))}
  #ranges{width:100%;display:grid;grid-template-columns:repeat(3,1fr)}
  #ranges button{padding:5px}
@@ -229,4 +241,29 @@ dialog,form,form label,form label span{min-width:0;overflow-wrap:anywhere}
 }
 @media(max-width:335px){
  #filters .tools:first-child{grid-template-columns:1fr}
+}
+
+#share{width:36px;height:34px;display:grid;place-items:center;padding:0;color:var(--accent)}
+#share svg{width:18px;height:18px}
+#rebuildHelp{margin-bottom:14px}
+@media(max-width:550px){
+ header>.tools{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px}
+ header>.tools button{grid-column:span 4;padding-inline:3px}
+ header>.tools #languageToggle{width:100%}
+ header>.tools :is(#manage,#create){grid-column:span 5}
+ header>.tools #share{grid-column:span 2;width:100%}
+}
+#annualDialog{width:min(94vw,900px,calc(151vh - 320px));min-width:min(94vw,450px)}
+.designs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.designs [aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--card));font-weight:600}
+#preview img{display:block;width:100%;height:auto;border-radius:10px;margin:12px 0}
+#annualScope,#annualState{margin-top:6px}
+#annualState{color:var(--fg)}
+#annualDialog .actions{justify-content:flex-end;flex-wrap:wrap;margin-top:10px}
+#consent{margin-top:10px;padding:10px;border:1px solid var(--edge);border-radius:8px;font-size:13px}
+#publicUrl{width:100%;margin-top:8px}
+@media(max-width:400px){
+ #annualDialog{padding:14px}
+ #annualDialog button{padding-inline:6px}
+ #annualDialog .actions{gap:6px}
 }

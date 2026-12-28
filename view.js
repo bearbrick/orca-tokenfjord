@@ -116,12 +116,23 @@ function eventLines(r){
 }
 function showSheet(mode){
   const rates=mode==='rates'
+  const body=$('sheetBody'),restore=body.contains(document.activeElement)
   $('sheet').dataset.mode=mode
   $('sheetTitle').textContent=rates?tr("费率与来源"):tr("费用明细 · USD 估算")
-  $('sheetBody').innerHTML=rates?priceLines(last):eventLines(last)
+  body.innerHTML=rates?priceLines(last):eventLines(last)
   if(!$('sheet').open)$('sheet').showModal()
-  $('sheet').scrollTop=0
+  body.scrollTop=0
+  if(restore)body.focus({preventScroll:true})
 }
+$('dismiss').onkeydown=e=>{
+  if(['PageDown','PageUp','Home','End','ArrowDown','ArrowUp'].includes(e.key))$('sheetBody').focus({preventScroll:true})
+}
+// Paging replaces both the page controls and the original opener.
+$('sheet').addEventListener('close',()=>{
+  const sheet=$('sheet')
+  if(!sheet.open&&(document.activeElement===document.body||sheet.contains(document.activeElement)))
+    document.querySelector(`[data-sheet="${sheet.dataset.mode}"]`)?.focus({preventScroll:true})
+})
 $('dismiss').onclick=()=>$('sheet').close()
 let pendingRate
 $('sheetBody').onclick=e=>{
@@ -137,6 +148,7 @@ $('sheetBody').onclick=e=>{
     $('clearRate').hidden=!row.saved
     $('rateError').textContent=''
     $('rateDialog').showModal()
+    $('rateForm').scrollTop=0
   }
 }
 $('cancelRate').onclick=()=>$('rateDialog').close()
@@ -158,15 +170,34 @@ async function saveRate(clear){
   }catch(e){$('rateError').textContent=problem(e)}
   finally{$('saveRate').disabled=$('clearRate').disabled=false}
 }
+let showHistory=false,historyCount=0
+function scopeOptions(r,scope){
+  historyCount=0
+  const visible=r.members.filter(m=>{
+    if(m.type!=='project'||!m.historical||m.hasUsage!==false||m.key===scope)return true
+    historyCount++
+    return showHistory
+  })
+  $('scope').innerHTML=option('all',tr("全部文件夹与成员"))+r.state.folders.map(f=>option(f.id,tr("文件夹 · ")+f.name)).join('')+
+    option('loose',tr("未分组"))+(r.ambiguousScope?option(scope,tr("旧标识有多个项目，请重新选择")):'')+visible.map(m=>option(m.key,person(m))).join('')
+  $('scope').value=scope
+}
+
 // Keep the selects as the source of values and change events. Render the
 // picker inside the frame so Chromium never opens the OS selection window.
 function filterMenus(){
   const controls=new Map()
+  const popup=document.createElement('div'),more=document.createElement('button')
+  popup.id='filter-popup'
+  more.id='filter-history'
+  more.type='button'
   const menu=document.createElement('div')
   menu.id='filter-menu'
   menu.setAttribute('role','listbox')
-  menu.hidden=true
-  document.body.append(menu)
+  more.setAttribute('aria-controls',menu.id)
+  popup.hidden=true
+  popup.append(menu,more)
+  document.body.append(popup)
   let current,active
   let prefix='',typedAt=0
 
@@ -176,7 +207,7 @@ function filterMenus(){
     const button=controls.get(current)
     button.setAttribute('aria-expanded','false')
     button.removeAttribute('aria-activedescendant')
-    menu.hidden=true
+    popup.hidden=true
     menu.replaceChildren()
     current=active=null
   }
@@ -187,11 +218,11 @@ function filterMenus(){
     if(rect.bottom<=0||rect.top>=h)return close()
     const above=rect.top-12,below=h-rect.bottom-12
     const width=Math.min(w-16,410),limit=292 // Ten single-line options and panel padding.
-    Object.assign(menu.style,{maxWidth:width+'px',minWidth:Math.min(width,Math.max(174,rect.width))+'px'})
-    const up=below<Math.min(limit,menu.scrollHeight+2)&&above>below
-    menu.style.maxHeight=Math.min(limit,up?above:below)+'px'
-    menu.style.left=Math.max(8,Math.min(rect.left,w-8-menu.offsetWidth))+'px'
-    menu.style.top=(up?rect.top-4-menu.offsetHeight:rect.bottom+4)+'px'
+    Object.assign(popup.style,{maxWidth:width+'px',minWidth:Math.min(width,Math.max(174,rect.width))+'px'})
+    const up=below<Math.min(limit,menu.scrollHeight+more.offsetHeight+2)&&above>below
+    popup.style.maxHeight=Math.min(limit,up?above:below)+'px'
+    popup.style.left=Math.max(8,Math.min(rect.left,w-8-popup.offsetWidth))+'px'
+    popup.style.top=(up?rect.top-4-popup.offsetHeight:rect.bottom+4)+'px'
   }
   function highlight(row,keyboard){
     active?.classList.remove('focused')
@@ -202,8 +233,18 @@ function filterMenus(){
     if(top<menu.scrollTop||active.offsetHeight>menu.clientHeight)menu.scrollTop=top
     else if(bottom>menu.scrollTop+menu.clientHeight)menu.scrollTop=bottom-menu.clientHeight
   }
+  function footer(){
+    more.hidden=current!==$('scope')||!historyCount
+    if(more.hidden){
+      if(document.activeElement===more)controls.get(current).focus({preventScroll:true})
+      return
+    }
+    more.textContent=showHistory?tr("收起无用量历史项目"):tr("显示全部历史项目（另 {n} 项）").replace('{n}',num(historyCount))
+    more.setAttribute('aria-expanded',String(showHistory))
+  }
   function populate(keyboard){
     prefix=''
+    footer()
     const options=Array.from(current.options)
     const index=active?options.findIndex(o=>o.value===active.dataset.value):-1
     menu.replaceChildren(...options.map((o,i)=>{
@@ -225,7 +266,7 @@ function filterMenus(){
     button.focus({preventScroll:true})
     button.setAttribute('aria-expanded','true')
     menu.setAttribute('aria-label',select.getAttribute('aria-label'))
-    menu.hidden=false
+    popup.hidden=false
     menu.scrollTop=0
     populate(keyboard)
   }
@@ -282,7 +323,11 @@ function filterMenus(){
     }
     button.onkeydown=e=>{
       if(button.hasAttribute('aria-disabled')||e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey)return
-      if(e.key==='Tab')return close()
+      if(e.key==='Tab'){
+        if(!current||more.hidden||e.shiftKey)return close()
+        e.preventDefault()
+        return more.focus({preventScroll:true})
+      }
       if(e.key==='Escape'&&current){e.preventDefault();e.stopPropagation();return close()}
       if(e.key.length===1&&e.key!==' '){
         if(locate(select,e.key.toLowerCase()))e.preventDefault()
@@ -302,10 +347,24 @@ function filterMenus(){
       highlight(next[e.key]||active,true)
     }
   }
+  more.onclick=()=>{
+    showHistory=!showHistory
+    scopeOptions(last,current.value)
+    controls.get(current).focus({preventScroll:true})
+    populate(true)
+  }
+  more.onkeydown=e=>{
+    if(e.key!=='Escape'&&e.key!=='Tab'&&e.key!=='ArrowUp')return
+    if(e.key!=='Tab'||e.shiftKey)e.preventDefault()
+    if(e.key==='Escape')e.stopPropagation()
+    controls.get(current).focus({preventScroll:true})
+    if(e.key==='Escape'||e.key==='Tab'&&!e.shiftKey)close()
+    else highlight(active,true)
+  }
   menu.onmousedown=e=>e.preventDefault() // Keep DOM focus on the combobox, including on scrollbar drag.
   menu.onclick=e=>{if(e.target.matches('[role=option]'))choose(e.target)}
   function outside(e){
-    if(current&&!controls.get(current).contains(e.target)&&!menu.contains(e.target))close()
+    if(current&&!controls.get(current).contains(e.target)&&!popup.contains(e.target))close()
   }
   document.addEventListener('pointerdown',outside,true)
   document.addEventListener('focusin',outside)
@@ -324,7 +383,7 @@ function filterMenus(){
     if(current.length===menu.childElementCount&&Array.from(current.options).every((o,i)=>{
       const row=menu.children[i]
       return row.dataset.value===o.value&&row.textContent===o.textContent&&row.getAttribute('aria-selected')===String(o.selected)
-    }))position()
+    })){footer();position()}
     else populate(active.classList.contains('focused'))
   }
 }
@@ -357,7 +416,7 @@ $('changeStart').onclick=()=>{
   startForm.querySelector(':checked').focus()
 }
 startForm.onchange=toggleDate
-$('cancelStart').onclick=()=>$('startDialog').close()
+$('closeStart').onclick=$('cancelStart').onclick=()=>$('startDialog').close()
 $('startDialog').oncancel=e=>{if($('saveStart').disabled)e.preventDefault()}
 startForm.onsubmit=async e=>{
   e.preventDefault()
@@ -401,10 +460,8 @@ function render(data){
   q.scope=r.scope
   $('filters').hidden=false
   $('worktree').value=q.worktree?'tree':''
-  $('scope').innerHTML=option('all',tr("全部文件夹与成员"))+r.state.folders.map(f=>option(f.id,tr("文件夹 · ")+f.name)).join('')+
-    option('loose',tr("未分组"))+(r.ambiguousScope?option(q.scope,tr("旧标识有多个项目，请重新选择")):'')+r.members.map(m=>option(m.key,person(m))).join('')
-  if(![...$('scope').options].some(o=>o.value===q.scope)){q.scope='all';q.offset=0;return load()}
-  $('scope').value=q.scope
+  scopeOptions(r,q.scope)
+  if($('scope').selectedIndex<0){q.scope='all';q.offset=0;return load()}
   const reset=$('reset')
   $('ranges').innerHTML=Object.entries(ranges).map(([k,v])=>`<button data-range="${k}" aria-pressed="${q.range===k}" class="${q.range===k?'active':''}">${tr(v)}</button>`).join('')
   $('ranges').append(reset)
@@ -470,7 +527,7 @@ function update(patch){
 }
 $('refresh').onclick=()=>load(true)
 $('more').onclick=()=>$('rebuildDialog').showModal()
-$('cancelBuild').onclick=()=>$('rebuildDialog').close()
+$('closeBuild').onclick=$('cancelBuild').onclick=()=>$('rebuildDialog').close()
 $('rebuild').onclick=()=>{$('rebuildDialog').close();load(false,false,true)}
 $('reset').onclick=()=>{q=defaults();load()}
 for(const k of ['worktree','agent','scope','model','from','to']){
@@ -517,6 +574,8 @@ function openFolder(id=''){
     <span>${esc(person(m))}<small>${esc(m.host)} · ${esc(m.id)} · ${conflict?tr("分组冲突，待选择 · "):''}${esc(groups.map(x=>x.name).join(' / ')||tr("未分组"))}</small></span></label>`
   }).join('')||'<small>'+tr("还没有可识别的 Bot 或项目，可先保存空文件夹。")+'</small>'
   if(!$('editor').open) $('editor').showModal()
+  $('form').scrollTop=0
+  $('choices').scrollTop=0
   $('name').focus()
 }
 $('choose').onchange=()=>openFolder($('choose').value)
@@ -574,7 +633,176 @@ async function start(){
     catch{$('languageError').textContent=tr("无法保存语言偏好")}
     finally{$('languageToggle').removeAttribute('aria-disabled')}
   }
-  window.orca.plugin.on?.('usageChanged',event=>event?.tracking?update({}):load())
+  window.orca.plugin.on?.('usageChanged',event=>{refreshCard();event?.tracking?update({}):load()})
   load(false,true)
 }
+
+// The dialog owns an independent request generation. No dashboard query,
+// persisted preference or folder filter is changed when switching designs.
+function setupSharing(){
+  const dialog=$('annualDialog'),buttons=[$('styleA'),$('styleB')],preview=$('preview')
+  const save=$('saveCard'),share=$('shareCard'),consent=$('consent'),link=$('publicUrl')
+  const messages={
+    loading:"等待本机快照…",start:"无法确认统计起点，请在主页面检查。",stale:"快照已过期或统计起点已变更，请刷新后重开。",
+    empty:"本年度统计区间没有可归属用量。",failed:"快照不完整或无法读取，请刷新后重试。",
+    publishing:"正在通过 Orca 发布…",published:"链接已生成。选中复制，可在 Orca 工件中管理。",
+    blocked:"Orca 或团队已禁用公开分享，未上传。",unsupported:"当前宿主不支持公开分享，未上传。",
+    unavailable:"未能启动分享，请重开预览。",unknown:"无法确认发布结果，请先在 Orca 工件中查看。",
+    busy:"另有发布正在进行，请稍后重试。"
+  }
+  let seq=0,draw=0,style,data,png,timer,posting=false,renderCard
+  const say=text=>{$('annualState').textContent=text}
+  const visible=id=>id===seq&&dialog.open
+  function cancel(){
+    consent.hidden=true
+    $('exports').hidden=false
+  }
+  function reset(){
+    draw++
+    png=null
+    preview.replaceChildren()
+    cancel()
+    save.disabled=share.disabled=true
+    link.hidden=true
+    link.value=''
+  }
+  function expired(){
+    if(!data?.card||Date.now()>=data.expires||new Date().getFullYear()!==Number(data.card.to.slice(0,4))){
+      reset()
+      data=null
+      say(tr(messages.stale))
+      return true
+    }
+    return false
+  }
+  function select(next){
+    if(posting)return
+    style=next
+    for(const b of buttons)b.setAttribute('aria-pressed',String(b.id==='style'+style))
+    if(data?.spent)loadCard()
+    else if(data?.card)paint()
+  }
+  async function paint(){
+    reset()
+    if(expired())return
+    const token=draw
+    const current=()=>token===draw&&dialog.open
+    say(tr("正在生成预览…"))
+    try{
+      const image=new Image(1600,1000)
+      const c=data.card
+      image.alt=$('style'+style).textContent+' · '+c.from+' – '+c.to+' '+c.time+' · '+num(c.total)+(en()?' tokens':' Token')
+      image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(renderCard(data.card,style,en()))
+      preview.append(image)
+      await image.decode()
+      if(!current())return
+      // Encode before enabling the button. Orca needs saveAs during the actual press.
+      const canvas=document.createElement('canvas')
+      canvas.width=1600;canvas.height=1000
+      canvas.getContext('2d').drawImage(image,0,0)
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+      const bytes=await blob.arrayBuffer()
+      if(!current()||expired())return
+      png=bytes
+      save.disabled=typeof window.orca.files?.saveAs!=='function'
+      share.disabled=!data.id
+      say([save.disabled?tr("当前宿主无法保存 PNG。"):'',!data.id?tr("当前宿主未提供 Orca 分享命令。"):''].filter(Boolean).join(' '))
+    }catch{if(current())say(tr("无法生成预览。"))}
+  }
+  async function loadCard(){
+    if(!dialog.open||posting)return
+    const id=++seq
+    clearTimeout(timer)
+    data=null
+    reset()
+    $('annualScope').textContent=''
+    say(tr("正在生成预览…"))
+    try{
+      const [result,renderer]=await Promise.all([request('annual',{en:en()}),import('./cards.mjs')])
+      if(!visible(id))return
+      if(!result.card){
+        say(tr(messages[result.state]||messages.failed))
+        if(result.state==='loading')timer=setTimeout(loadCard,1200)
+        return
+      }
+      data=result
+      renderCard=renderer.cardSvg
+      $('annualScope').textContent=[tr("本年已归属用量，不受看板筛选影响，不显示费用。"),
+        result.unpriced?tr("含缺价用量。"):'',data.card.limited?tr("覆盖可能不完整。"):''].filter(Boolean).join(en()?' ':'')
+      timer=setTimeout(()=>{if(visible(id)&&!posting)expired()},Math.max(0,result.expires-Date.now()))
+      paint()
+    }catch{if(visible(id))say(tr("无法生成预览。"))}
+  }
+  $('share').onclick=()=>{
+    dialog.showModal()
+    dialog.querySelector('.dialog-body').scrollTop=0
+    if(!posting){
+      data=null
+      select('A')
+      loadCard()
+      buttons[0].focus()
+    }
+  }
+  $('closeAnnual').onclick=()=>dialog.close()
+  dialog.onclose=()=>{
+    if(dialog.open)return
+    clearTimeout(timer)
+    if(!posting){seq++;data=null;reset()}
+    $('share').focus()
+  }
+  buttons[0].onclick=()=>select('A')
+  buttons[1].onclick=()=>select('B')
+  save.onclick=async()=>{
+    if(posting||!png||expired())return
+    const token=draw
+    save.disabled=true
+    try{
+      const result=await window.orca.files.saveAs({suggestedName:'TokenFjord-'+data.card.to+'-'+style+'.png',
+        mimeType:'image/png',data:png.slice(0)})
+      if(token===draw)say(result.status==='saved'?tr("已保存 PNG。"):tr("已取消保存。"))
+    }catch{if(token===draw)say(tr("保存失败，请重试。"))}
+    finally{if(token===draw)save.disabled=false}
+  }
+  share.onclick=()=>{
+    if(!data?.id||expired())return
+    say('')
+    $('exports').hidden=true
+    consent.hidden=false
+    $('deny').focus()
+  }
+  $('deny').onclick=()=>{cancel();share.focus()}
+  $('publish').onclick=async event=>{
+    if(!event.isTrusted||posting||consent.hidden||!dialog.open||!data?.id||expired())return
+    posting=true
+    cancel()
+    const id=data.id
+    save.disabled=share.disabled=true
+    for(const b of buttons)b.disabled=true
+    $('closeAnnual').focus()
+    say(tr(messages.publishing))
+    let result
+    try{
+      result=await request('publishCard',{id,style,confirm:'orca-public'})
+      while(result.state==='publishing'){
+        await new Promise(resolve=>setTimeout(resolve,1000))
+        result=await request('cardResult',{id})
+      }
+    }catch{result={state:'unknown'}}
+    posting=false
+    for(const b of buttons)b.disabled=false
+    if(result.state!=='busy'){data.id=null;data.spent=true}
+    share.disabled=!data.id
+    save.disabled=!png||typeof window.orca.files?.saveAs!=='function'
+    if(result.state==='published'&&result.url){
+      link.value=result.url
+      link.hidden=false
+      if(dialog.open){link.focus();link.select()}
+    }
+    say(tr(messages[result.state]||messages.unknown)+(result.cleanup?' '+tr("临时卡片未能完全清理。"):''))
+  }
+  link.onclick=()=>link.select()
+  return ()=>{if(dialog.open&&!posting&&link.hidden)loadCard()}
+}
+const refreshCard=setupSharing()
+
 start()

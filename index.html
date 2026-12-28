@@ -9,7 +9,13 @@
 <body>
 <main>
 <header><div class="brand"><img src="docs/icon.png" width="46" height="46" alt=""><div class="heading"><div class="title"><h1>TokenFjord · 鲸湾</h1><small id="version"></small></div><small id="updated">正在连接本机计量源…</small></div></div>
-<div class="tools"><select id="language" aria-label="界面语言"><option value="auto">自动</option><option lang="zh-CN" value="zh">中文</option><option lang="en" value="en">English</option></select><button id="refresh">↻ 刷新</button><button id="more" aria-label="更多刷新选项" title="全量重建选项">⋯</button><button id="manage">管理分组</button><button class="primary" id="create">＋ 新建文件夹</button></div></header>
+<div class="tools"><select id="language" aria-label="界面语言"><option value="auto">自动</option><option lang="zh-CN" value="zh">中文</option><option lang="en" value="en">English</option></select>
+<button id="refresh">↻ 刷新</button>
+<button id="more" aria-haspopup="dialog" aria-controls="rebuildDialog" title="重建统计会重读本机全部用量日志并重建计量缓存，保留分组、设置和原始日志。">重建统计</button>
+<button id="manage">管理分组</button><button class="primary" id="create">＋ 新建文件夹</button>
+<button id="share" title="分享年度卡片" aria-label="分享年度卡片" aria-haspopup="dialog">
+<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/></svg>
+</button></div></header>
 <small id="narrow">从标签栏「+」打开「TokenFjord · Wide / 宽版」</small>
 <small id="languageError" role="alert"></small>
 <div id="status" role="status"></div>
@@ -30,9 +36,30 @@
 <details id="sources" hidden><summary></summary><div></div></details>
 <div id="content"></div>
 </main>
+<dialog id="annualDialog" aria-labelledby="annualTitle">
+<div class="line"><h2 id="annualTitle">分享年度卡片</h2><button id="closeAnnual" aria-label="关闭">×</button></div>
+<div class="dialog-body">
+<div class="designs" role="group" aria-label="选择卡片样式">
+<button id="styleA" aria-pressed="true" autofocus>A · 鲸跃峡湾</button>
+<button id="styleB" aria-pressed="false">B · 像素派对</button>
+</div>
+<div id="preview"></div>
+<small id="annualScope"></small>
+<small id="annualState" role="status"></small>
+<div class="actions" id="exports">
+<button class="primary" id="saveCard">保存 PNG</button>
+<button id="shareCard">通过 Orca 公开分享</button>
+</div>
+<div id="consent" hidden>
+<p id="disclosure">将用当前 Orca 账号向 Orca Artifacts 发布上方卡片。任何持链接的人都可查看、保存和转发。关闭窗口不会取消发布。</p>
+<div class="actions"><button id="deny">取消</button><button class="primary" id="publish" aria-describedby="disclosure">确认公开并生成链接</button></div>
+</div>
+<input id="publicUrl" aria-label="公开链接" readonly hidden>
+</div>
+</dialog>
 <dialog id="startDialog" aria-labelledby="startTitle" aria-describedby="startHelp">
-<form id="startForm" novalidate>
-<h2 id="startTitle">统计起点</h2>
+<div class="line"><h2 id="startTitle">统计起点</h2><button type="button" form="startForm" id="closeStart" aria-label="关闭">×</button></div>
+<form id="startForm" class="dialog-body" novalidate>
 <small id="startHelp">起点与日期筛选取交集。两种视图共用，重置筛选时保留。</small>
 <label><input type="radio" name="mode" value="orca"><span>自首次使用 Orca 起<small id="orcaDate"></small></span></label>
 <label><input type="radio" name="mode" value="all"><span>全部历史记录<small>包括安装前能确认归属的用量。</small></span></label>
@@ -42,13 +69,16 @@
 <div class="actions"><button type="button" id="cancelStart">取消</button><button class="primary" id="saveStart">保存</button></div>
 </form>
 </dialog>
-<dialog id="rebuildDialog" aria-labelledby="rebuildTitle">
-<h2 id="rebuildTitle">全量重建缓存？</h2>
-<p>将重新读取本机全部计量文件，可能耗时较长。分组、补价和统计起点保持不变。</p>
-<div class="line"><button autofocus id="cancelBuild">取消</button><button id="rebuild">全量重建</button></div>
+<dialog id="rebuildDialog" aria-labelledby="rebuildTitle" aria-describedby="rebuildHelp">
+<div class="line"><h2 id="rebuildTitle">重建统计？</h2><button id="closeBuild" aria-label="关闭">×</button></div>
+<div class="dialog-body">
+<p id="rebuildHelp">将重新读取本机全部用量日志并重建计量缓存，可能耗时较长。分组、设置（含补价和统计起点）及原始日志都会保留。</p>
+<div class="line"><button autofocus id="cancelBuild">取消</button><button id="rebuild">确认重建</button></div>
+</div>
 </dialog>
-<dialog id="editor" aria-labelledby="dialogTitle"><form id="form" novalidate>
+<dialog id="editor" aria-labelledby="dialogTitle">
 <div class="line"><h2 id="dialogTitle">管理分组</h2><button type="button" id="close" aria-label="关闭">×</button></div>
+<form id="form" class="dialog-body" novalidate>
 <select id="choose" aria-label="要管理的文件夹"></select>
 <label>名称<input id="name" required maxlength="40" placeholder="文件夹名称"></label>
 <label>成员<input id="find" placeholder="搜索 Bot、项目或 ID"></label>
@@ -59,11 +89,11 @@
 </form></dialog>
 <dialog id="sheet" aria-labelledby="sheetTitle">
 <div class="line"><h2 id="sheetTitle"></h2><button id="dismiss" aria-label="关闭">×</button></div>
-<div id="sheetBody"></div>
+<div id="sheetBody" class="dialog-body" tabindex="0" role="region" aria-labelledby="sheetTitle"></div>
 </dialog>
 <dialog id="rateDialog" aria-labelledby="rateTitle">
-<form id="rateForm" novalidate>
 <div class="line"><h2 id="rateTitle">本地补价</h2><button id="cancelRate" type="button" aria-label="关闭">×</button></div>
+<form id="rateForm" class="dialog-body" novalidate>
 <b id="rateModel"></b><small>USD / 百万 Token · 固定价，仅补此来源及型号的缺价事件。输入和输出须为正数，最多三位小数。</small>
 <small id="reference"></small>
 <div id="fields"></div>

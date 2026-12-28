@@ -1,5 +1,11 @@
 Third-party references
 
+Annual cards use the Orca application icon, resized to 176 px and embedded
+in artwork.mjs. Source: stablyai/orca v1.4.324, MIT, Lovecast Inc. (below).
+https://github.com/stablyai/orca/blob/d785a30f152398afcc3be6f59f7c3c41b3a38d4c/resources/build/icon.png
+Original SHA-256: 33aafb29dafe2b7bee3ca71d002f1821bbe920ae45a5643c27fb9dded37c12e6
+The icon identifies the host application. TokenFjord is an independent plugin.
+
 Orca 1.4.321, revision c1a350d99a4b432f682ab13b661423512e06d585
 https://github.com/stablyai/orca/tree/c1a350d99a4b432f682ab13b661423512e06d585
 Codex and Claude model rates, aliases and usage conventions informed

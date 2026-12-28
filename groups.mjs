@@ -239,7 +239,9 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
      selected.input+selected.output!==selected.total||selected.reason>selected.output||selected.cache>selected.input)
     throw Error('对账失败，已停止展示')
   return {priceRev:prices.rev,pricing:Array.from(pricing.values(),b=>({...b,nano:wireNano(b.nano)})).sort((a,b)=>b.total-a.total),
-    state,scope,members:[...members.values()],duplicates:[...duplicates],start,tracking,paused,unknownTime,from,requestedFrom,to,parts,checks:checks.size,audit,
+    state,scope,duplicates:[...duplicates],start,tracking,paused,unknownTime,from,requestedFrom,to,parts,checks:checks.size,audit,
+    // byPerson includes all eligible owners before the folder/member selection.
+    members:Array.from(members.values(),m=>m.type==='project'&&m.historical?{...m,hasUsage:byPerson.get(m.key)?.total>0}:m),
     pending:[...pending].map(([key,choices])=>({key,choices})),ambiguousScope:candidates(scope).length>1,
     total:pack(selected),global:pack(global),agents:rank(agents),models:rank(models),days:rank(days),
     people:rank(people).map(b=>({...b,agents:rank(matrix.get(b.key)||new Map())})),
