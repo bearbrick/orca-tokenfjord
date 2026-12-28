@@ -93,6 +93,8 @@ const english={
   " · 总计 ": " · Total ",
   " · 没有记录": " · No records",
   "每日使用量": "Daily usage",
+  "隐藏无用量日": "Hide inactive days",
+  "此范围内没有 Token 用量。": "No tokens used in this range.",
   "点击柱形查看当天": "Select a bar to focus on a day",
   " · * 仅已知小计": " · * Priced subtotal only",
   "历史项目": "Archived project",

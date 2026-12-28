@@ -27,25 +27,74 @@ function metric(t){
     return `<div class="metric" title="${n!=null&&t.n?num(n)+(x!=null?' / '+num(x):''):tr("无可用值")}">${icon(i)}<div><strong>${value}</strong><small>${name}</small></div></div>`
   }).join('')}</section><p class="note">${tr("总量 = 输入（含缓存读写）＋ 输出（含可识别的推理）。")}${t.unknownReason?tr("部分来源不拆分推理，计入普通输出。"):''}${tr("按本机事件日统计。")}</p>`
 }
+const hideEmptyKey='hideEmptyDays.v1'
+let hideEmptyDays=false
 function chart(r){
+  return `<div class="box"><div class="line"><div class="tools"><h2>${tr("每日使用量")}</h2>
+    <button type="button" role="switch" id="hideEmptyDays" aria-checked="${hideEmptyDays}" aria-controls="dailyBody"><span aria-hidden="true"></span>${tr("隐藏无用量日")}</button></div>
+    <div class="legend">${types.map((k,i)=>`<span style="--c:${colors[i]}">${tr(k)}</span>`).join('')}</div></div>
+    <div id="dailyBody">${dailyBody(r)}</div></div>`
+}
+function dailyBody(r){
+  if(!r.days.length)return `<p class="note" role="status">${r.paused?tr("请选择其他统计起点，或检查本机原生统计后刷新。"):tr("此范围没有已归属的用量。请检查日期、来源或文件夹成员。")}</p>`
   const values=new Map(r.days.map(d=>[d.key,d]))
-  const peak=Math.max(1,...r.days.map(d=>d.total)),cols=[]
+  const peak=Math.max(1,...r.days.map(d=>d.total))
   const ordered=[...values.keys()].sort()
   // A valid custom limit may be centuries before the first event. Avoid rendering
   // empty centuries or dropping the latest events at the column limit.
   const span=Date.parse(r.to||ordered.at(-1))-Date.parse(r.from||ordered[0])
   const trim=span>3660*86400000
   const lo=trim?ordered[0]:r.from||ordered[0], hi=trim?ordered.at(-1):r.to||ordered.at(-1)
-  const d=new Date(lo+'T12:00:00')
-  while(lo&&date(d)<=hi&&cols.length<40000){
-    const key=date(d),v=values.get(key)
+  const keys=[]
+  if(hideEmptyDays){
+    // The report already applies the tracking start, date range and all filters.
+    for(const key of ordered)if(values.get(key).total>0)keys.push(key)
+  }else{
+    const d=new Date(lo+'T12:00:00')
+    while(date(d)<=hi&&keys.length<40000){
+      keys.push(date(d))
+      d.setDate(d.getDate()+1)
+    }
+  }
+  const dense=hideEmptyDays&&keys.length>14
+  const cols=keys.map(key=>{
+    const v=values.get(key)
     const numbers=v?[v.input-v.cache,v.output-v.reason,v.cache,v.reason]:[]
     const tip=dayLabel(key)+(v?tr(" · 总计 ")+num(v.total)+ ' · '+priceTip(v)+'\n'+numbers.map((x,i)=>tr(types[i])+' '+num(x)).join('\n'):tr(" · 没有记录"))
-    cols.push(`<button class="day" aria-label="${esc(tip)}" data-day="${key}" title="${tip}">${v?short(v.total):'—'}<span class="money">${v?amount(v):'—'}</span><span class="pillar">${numbers.map((n,i)=>`<i style="background:${colors[i]};height:${100*n/peak}%"></i>`).join('')}</span>${dayLabel(key,true)}</button>`)
-    d.setDate(d.getDate()+1)
+    const tick=dense?Number(key.slice(5,7))+'/'+Number(key.slice(8)):dayLabel(key,true)
+    return `<button class="day" aria-label="${esc(tip)}" data-day="${key}" title="${tip}">${v?short(v.total):'—'}<span class="money">${v?amount(v):'—'}</span><span class="pillar">${numbers.map((n,i)=>`<i style="background:${colors[i]};height:${100*n/peak}%"></i>`).join('')}</span>${tick}</button>`
+  })
+  const hint=r.total.total?tr("点击柱形查看当天")+(r.global.unpriced?tr(" · * 仅已知小计"):''):tr("此范围内没有 Token 用量。")
+  return `<div class="plot${hideEmptyDays?' compact':''}${dense?' dense':''}" id="plot">${cols.join('')}</div><small>${dayLabel(lo)} ${tr("至")} ${dayLabel(hi)} · ${hint}</small>`
+}
+function showLatestDay(){
+  const plot=$('plot')
+  if(!plot)return
+  if(hideEmptyDays){
+    // Use spare space between complete columns so the first visible amount
+    // doesn't lose its leading digits when the chart opens at the latest day.
+    plot.style.gap=''
+    const width=plot.clientWidth
+    if(plot.scrollWidth>width){
+      const gap=parseFloat(getComputedStyle(plot).columnGap)
+      let remaining=width,count=0
+      for(let bar=plot.lastElementChild;bar;bar=bar.previousElementSibling){
+        const size=bar.getBoundingClientRect().width+(count?gap:0)
+        if(size>remaining)break
+        remaining-=size
+        count++
+      }
+      if(count>1)plot.style.gap=gap+remaining/(count-1)+'px'
+    }
   }
-  return `<div class="box"><div class="line"><h2>${tr("每日使用量")}</h2><div class="legend">${types.map((k,i)=>`<span style="--c:${colors[i]}">${tr(k)}</span>`).join('')}</div></div>
-  <div class="plot" id="plot">${cols.join('')}</div><small>${dayLabel(lo)} ${tr("至")} ${dayLabel(hi)} · ${tr("点击柱形查看当天")}${r.global.unpriced?tr(" · * 仅已知小计"):''}</small></div>`
+  plot.scrollLeft=plot.scrollWidth
+}
+async function toggleEmptyDays(){
+  hideEmptyDays=!hideEmptyDays
+  $('hideEmptyDays').setAttribute('aria-checked',String(hideEmptyDays))
+  $('dailyBody').innerHTML=dailyBody(last)
+  showLatestDay()
+  try{await window.orca.storage.set(hideEmptyKey,hideEmptyDays)}catch{}
 }
 const person=m=>(m.type==='bot'?'Bot':m.historical?tr("历史项目"):tr("项目"))+' · '+(m.missing?tr("成员缺失"):m.historical?m.name.replace(/^历史仓库 · /,tr("历史仓库 · ")):m.name)+' · '+m.id.slice(-8)
 const folderName=k=>k==='loose'?tr("未分组"):last.state.folders.find(f=>f.id===k)?.name
@@ -479,12 +528,14 @@ function render(data){
   displayStart(r,data.startUnsaved)
   const since=tr("仅统计已归属用量（含未分组）")
   $('content').innerHTML='<p id="since" class="note">'+since+(undated?' · '+num(undated)+tr(" 条时间不明，未计入"):'')+'</p>'+metric(t)+overview(t)+
-    (t.n?chart(r):'<div class="box">'+(r.paused?tr("请选择其他统计起点，或检查本机原生统计后刷新。"):tr("此范围没有已归属的用量。请检查日期、来源或文件夹成员。"))+'</div>')+
+    chart(r)+
     `<div class="pair">${rank(tr("按模型"),r.models,'model',t.total)}${rank(tr("按成员 · Agent 小计"),r.people,'scope',t.total)}</div>
     <div class="pair">${rank(tr("按 Agent"),r.agents,'agent',t.total)}${rank(tr("同范围全部文件夹"),r.parts,'scope',r.global.total)}</div>`
-  if($('plot')) $('plot').scrollLeft=$('plot').scrollWidth
+  $('hideEmptyDays').onclick=toggleEmptyDays
+  showLatestDay()
   if($('sheet').open) showSheet($('sheet').dataset.mode)
 }
+window.addEventListener('resize',()=>{if(hideEmptyDays)showLatestDay()})
 
 function disabled(wait) {
   $('more').disabled=$('refresh').disabled=wait
@@ -620,6 +671,7 @@ const languageKey='language.v1'
 async function start(){
   let mode
   try{mode=await window.orca.storage.get(languageKey)}catch{}
+  try{hideEmptyDays=await window.orca.storage.get(hideEmptyKey)===true}catch{}
   applyLanguage(['en','zh'].includes(mode)?mode:'auto')
   syncFilters()
   $('language').onchange=async()=>{

@@ -85,7 +85,19 @@ header,.line,#filters{justify-content:space-between}
 .note{margin:9px 2px}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px}
 .legend span:before{content:"";display:inline-block;background:var(--c);margin-right:5px;border-radius:4px;width:8px;height:8px}
+#hideEmptyDays{
+ display:inline-flex;align-items:center;gap:6px;padding:4px 5px;min-height:28px;
+ border:0;font-size:12px;color:var(--dim)
+}
+#hideEmptyDays:hover{color:var(--fg)}
+#hideEmptyDays span{display:flex;flex:none;width:26px;height:15px;padding:2px;border-radius:10px;background:var(--dim)}
+#hideEmptyDays span::before{content:"";width:11px;border-radius:50%;background:var(--card)}
+#hideEmptyDays[aria-checked=true]{color:var(--accent)}
+#hideEmptyDays[aria-checked=true] span{background:var(--accent);justify-content:flex-end}
 .plot{display:flex;overflow:auto;gap:12px;margin-top:14px;padding:0 0 6px}
+.plot.compact{gap:6px}
+.plot.compact .day{flex:1 1 0;white-space:nowrap}
+.plot.dense :is(.day,.money){font-size:11px}
 .day{flex:1;min-width:max-content;padding:0;background:none;font-size:11px;text-align:center;color:var(--dim);border:0}
 .pillar{background:var(--fill);height:148px;display:flex;flex-direction:column-reverse;margin:6px auto;width:76%;max-width:65px;border-radius:5px;overflow:hidden}
 .day:hover .pillar{outline:1px solid var(--dim)}

@@ -1,6 +1,6 @@
 # <img src="docs/icon.png" alt="" width="48"> TokenFjord（鲸湾）
 
-[简体中文](README.zh-CN.md) · Orca for Windows · 1.0.2
+[简体中文](README.zh-CN.md) · Orca for Windows · 1.0.3
 
 Find out which project, bot or model drove a spike in token usage. TokenFjord reads local usage records, groups them by Orca identity and estimates the equivalent API cost in USD. Open the dashboard in English or Simplified Chinese. **Auto** follows the Orca language when available, otherwise the browser language. Choose **English** or **中文** in the header to save a local preference. The two views read this preference when opened. System date pickers can follow your OS language.
 
@@ -15,7 +15,7 @@ Use Orca desktop **1.4.321 or later** on Windows with the local default profile.
 **Before approving**, review the [worker](worker.mjs) and the access described below. In an Orca terminal, run
 
 ```sh
-orca plugin install bearbrick/orca-tokenfjord@v1.0.2 --json
+orca plugin install bearbrick/orca-tokenfjord@v1.0.3 --json
 ```
 
 On first install, expect `approval_required` (exit 3). Check the repository, commit, publisher `bearbrick`, contributions and permissions. If you trust them, run the exact command in `error.data.command` with its approval fingerprint. Orca pins the resolved commit. **Review every update.** Updates from a version tag follow the newest version tag. An update with unchanged grants from the same repository may run new code without asking again. Inspect the changes before updating. To update or uninstall, use the corresponding command.
@@ -33,6 +33,7 @@ The badge beside the title shows the installed manifest version. **Today** on th
 
 - **Quick check** — Open **TokenFjord** in the right sidebar, or run `orca plugin open bearbrick.tokenfjord --panel usage --json`. The first scan can take time. The default covers seven local calendar days including today.
 - **Investigate a spike** — Choose **+ → TokenFjord · Wide / 宽版** in the tab bar. This opens a dashboard in an untitled editor. No file needs saving. Click a bar to inspect a day, then a model or member to narrow the results. **Details** shows individual events. **Reset** resets filters. English totals use K, M and B. Hover over a metric for its exact value.
+- **Daily usage** — Turn on **Hide inactive days** to hide only days with zero tokens under the current filters. Days with free or unpriced tokens stay visible. The switch starts off and remembers your choice locally.
 - **Compare related work** — Use **New folder** to group projects and bots. In **Manage folders**, moving a member moves its history too. Deleting a group keeps its members and usage. Groups plus **Ungrouped** cover all attributed usage. **Orca worktrees only** restricts the view to worktrees.
 
 | Agent filter and DeepSeek in the sidebar | Folders and rates |
@@ -75,7 +76,7 @@ Use the share icon in either dashboard. **Fjord Leap** opens automatically. Sele
 
 ## Access and local data
 
-**The trusted worker runs with your OS account’s access.** Its two Orca grants are `workspace:read` for project and workspace lists and `storage:own` for language, groups, manual rates and the start date. These grants do not sandbox Node filesystem access. Local usage and previews work offline. Only an explicit public-share confirmation starts the packaged Orca CLI supplied by the host. It publishes a standalone HTML file containing the card via the current Orca account, subject to device and team policy. The worker removes its temporary file after the command. Orca manages publication records. If the launcher is unavailable, save the PNG instead.
+**The trusted worker runs with your OS account’s access.** Its two Orca grants are `workspace:read` for project and workspace lists and `storage:own` for language, groups, manual rates, the start date and the daily chart switch. These grants do not sandbox Node filesystem access. Local usage and previews work offline. Only an explicit public-share confirmation starts the packaged Orca CLI supplied by the host. It publishes a standalone HTML file containing the card via the current Orca account, subject to device and team policy. The worker removes its temporary file after the command. Orca manages publication records. If the launcher is unavailable, save the PNG instead.
 
 - **Background activity.** While enabled, Orca keeps the worker running even with both views closed. It scans on startup, checks local changes about every five minutes and rechecks at local midnight or after waking past a refresh. It shares the panel scan queue, reuses unchanged data and skips unnecessary cache writes. Readings expire after ten minutes. Automatic retries pause after three consecutive scan or cache failures. Use **Refresh** to retry. Disable the plugin to stop background activity.
 - The worker uses `ORCA_USER_DATA_PATH` or, by default, `%APPDATA%\orca`. It reads local stats and opens `profiles/local-default/profile-state.db`, `orchestration.db` and `agent-session-domain.db` read-only to match identities. It checks supported agent directories under the user profile (`.codex`, `.claude`, `.gemini/antigravity-cli`, `.local/share/opencode`, `.dsh/sessions`) and in Orca-managed account directories. Custom paths only apply if the worker receives the corresponding environment variable. The [Orca 1.4.321 worker allowlist](https://github.com/stablyai/orca/blob/c1a350d99a4b432f682ab13b661423512e06d585/src/main/plugins/workers/parent-process/plugin-worker-env.ts#L50-L119) excludes `DSH_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_DATA_HOME` and `OPENCODE_DB`. Setting `DSH_HOME` in a terminal therefore does not redirect the desktop plugin. Where passed through, `DSH_HOME` must be absolute. No credentials file is needed. See [discovery](scan.mjs) and [identity matching](identity.mjs).

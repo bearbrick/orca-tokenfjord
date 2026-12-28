@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "tokenfjord",
   "name": "TokenFjord（鲸湾）",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Local token usage and estimated API costs by project, bot, agent and model on Windows. 中英双语，支持自定义分组和 DeepSeek Harness。",
   "author": {"name":"bearbrick"},
   "repository": "https://github.com/bearbrick/orca-tokenfjord",
