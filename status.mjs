@@ -27,7 +27,7 @@ function compact(n,zh){
 export function watchToday(orca,refresh,tracking){
   let timer,stopped=false,day=localDay(Date.now()),tz=zone(),due=Infinity,failures=0
   let scanZone=tz,sample,problem=false,auto=Intl.DateTimeFormat().resolvedOptions().locale
-  let revision=0,last,sending=Promise.resolve(),retry=false
+  let revision=0,last,sending=Promise.resolve(),retry=false,openFailed=false
   function draw(){
     if(stopped)return
     retry=false
@@ -55,8 +55,11 @@ export function watchToday(orca,refresh,tracking){
       }
       if(failures>=3)reason+=zh?' · 自动更新暂停，请手动刷新':' · Auto updates paused. Refresh manually.'
       const text=(zh?'今日 ':'Today ')+(total==null?pending:compact(total,zh)+(zh?' Token':' tokens'))
+      const action=openFailed?(zh?'打开失败，请重试或点右侧鲸尾':'Retry or use the whale tail in the right sidebar'):
+        (zh?'打开统计面板':'Open dashboard')
       const tooltip='TokenFjord · '+today+' · '+(total==null?pending:total.toLocaleString(locale)+(zh?' Token':' tokens'))+
-        '\n'+(zh?'本机今日 · 全部已归属项目和 Bot':'Local day · All attributed projects and bots')+'\n'+reason
+        '\n'+(zh?'本机今日 · 全部已归属项目和 Bot':'Local day · All attributed projects and bots')+'\n'+reason+
+        '\n'+action
       if(last===tooltip)return
       await orca.host.call('statusBar.update',{id:'today',text,tooltip})
       last=tooltip
@@ -93,6 +96,7 @@ export function watchToday(orca,refresh,tracking){
   schedule()
   return {
     draw,
+    navigation(failed){if(openFailed!==failed){openFailed=failed;draw()}},
     locale(value){if(value&&value!==auto){auto=value;draw()}},
     begin(){scanZone=zone();due=Infinity;schedule()},
     finish(s,failed){

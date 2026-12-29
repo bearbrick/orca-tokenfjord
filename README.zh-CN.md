@@ -1,6 +1,6 @@
 # <img src="docs/icon.png" alt="" width="48"> TokenFjord（鲸湾）
 
-[English](README.md) · Windows 版 Orca · 1.0.3
+[English](README.md) · Windows 版 Orca · 1.0.4
 
 哪一天的 Token 用量突然增加了？哪个项目、Bot 或模型贡献最多？鲸湾读取本机计量记录，按 Orca 身份归属用量，估算对应的 API 费用（美元）。支持简体中文和英文。「自动」优先采用 Orca 语言，宿主未提供时采用浏览器语言。在顶部选择「中文」或「English」即可保存本机偏好，两个入口在打开时读取。系统日期选择器可能沿用操作系统语言。
 
@@ -15,10 +15,12 @@
 **批准前请先查看 [Worker 源码](worker.mjs)和下文的访问范围。** 在 Orca 终端中运行
 
 ```sh
-orca plugin install bearbrick/orca-tokenfjord@v1.0.3 --json
+orca plugin install bearbrick/orca-tokenfjord@v1.0.4 --json
 ```
 
-首次安装通常返回 `approval_required`（退出码 3）。核对仓库、提交、发布者 `bearbrick`、界面入口和权限。确认信任后，原样运行 `error.data.command` 给出的带批准指纹的命令。Orca 会固定到本次解析的提交。从版本标签安装后，更新命令会跟随最新版本标签。同仓库且授权未变的更新可能直接执行新代码，请先审阅变更。需要更新或卸载时，按需选择下面一条命令。
+首次安装通常返回 `approval_required`（退出码 3）。核对仓库、提交、发布者 `bearbrick`、界面入口和权限。确认信任后，原样运行 `error.data.command` 给出的带批准指纹的命令。Orca 会固定到本次解析的提交。从版本标签安装后，更新命令会跟随最新版本标签。同仓库且授权未变的更新可能直接执行新代码，请先审阅变更。
+
+**更新至 1.0.4 时需重新批准**新增的 `openUsage` 命令及「今日」状态栏绑定。两个入口均通过 Orca 官方 CLI 在本机打开当前安装的统计面板。需要更新或卸载时，按需选择下面一条命令。
 
 ```sh
 orca plugin update bearbrick.tokenfjord --json
@@ -31,7 +33,7 @@ orca plugin uninstall bearbrick.tokenfjord --json
 
 标题旁显示安装包清单中的版本。桌面底部右侧的「今日」统计本机当天全部已归属项目和 Bot 的 Token，遵守「统计起点」，不受看板临时筛选影响。悬停可查准确数量、范围及截至时间。默认模式下首次使用日缺失、快照过期、扫描失败或等待今日快照时显示「待定」，确认没有用量时显示 0。「自动」模式下，Worker 启动时先采用系统语言，打开视图后跟随 Orca 语言。
 
-- **快速查看**　在右侧栏打开 **TokenFjord**，也可运行 `orca plugin open bearbrick.tokenfjord --panel usage --json`。首次扫描可能较慢。默认显示含今天在内的最近七个本地自然日。
+- **快速查看**　打开工作区后，单击「今日」图标或文字，也可聚焦后按回车或空格。右侧栏会打开 **TokenFjord**。首次扫描可能较慢，默认显示含今天在内的最近七个本地自然日。只要 Orca 仍保留隐藏页面，返回时就会沿用原有筛选。也可点击右侧栏的鲸尾图标，或运行 `orca plugin open bearbrick.tokenfjord --panel usage --json` 打开市场版。
 - **查找用量高峰**　在标签栏选择「+ → TokenFjord · Wide / 宽版」。宽版在未命名编辑器中打开，无需保存文件。点击柱形查看当天，再点模型或成员排行缩小范围。「明细」列出计量事件，「重置」恢复默认筛选。
 - **每日使用量**　打开「隐藏无用量日」，只隐藏当前筛选下 Token 用量为零的日期。有 Token 的免费日和未计价日仍会显示。开关首次默认关闭，之后沿用本地保存的选择。
 - **合并查看相关工作**　点「新建文件夹」将项目和 Bot 放在一起。「管理分组」中移动成员会一并重算历史，删除文件夹会保留成员与用量。所有文件夹加「未分组」等于已归属总量。切换到「仅 Orca 工作树」可排除只在 Bot 文件夹中发生的用量。
@@ -76,7 +78,10 @@ orca plugin uninstall bearbrick.tokenfjord --json
 
 ## 权限和本地数据
 
-**可信 Worker（`trusted-worker`）以当前操作系统账户的权限运行。** Orca 的两项授权为 `workspace:read`（查询项目及工作区清单）和 `storage:own`（保存语言、分组、补价、起点和每日图表的开关选择）。这些授权不会限制 Node 进程直接访问文件的能力。用量统计和预览均可离线使用。仅在明确确认公开分享后，Worker 才调用宿主提供的打包版 Orca CLI，以当前 Orca 账号发布只含卡片的自包含 HTML，受设备与团队策略限制。命令结束后 Worker 清理临时文件。发布记录由 Orca 管理。宿主未提供启动器时仍可保存 PNG。
+**可信 Worker（`trusted-worker`）以当前操作系统账户的权限运行。** Orca 的两项授权为 `workspace:read`（查询项目及工作区清单）和 `storage:own`（保存语言、分组、补价、起点和每日图表的开关选择）。这些授权不会限制 Node 进程直接访问文件的能力。用量统计和预览均可离线使用。
+
+- **打开统计面板**　新增工作区命令和底栏绑定，更新时需重新批准。触发其中任一入口时，Worker 调用宿主内置 CLI 在本机打开当前安装的 `usage` 面板，不传递用量或文件。
+- **公开分享**　仅在明确确认公开分享后，CLI 才以当前 Orca 账号发布只含卡片的自包含 HTML，受设备与团队策略限制。命令结束后 Worker 清理临时文件。发布记录由 Orca 管理。宿主未提供启动器时仍可保存 PNG。
 
 - **后台活动**　启用插件后，即使两个视图均关闭，Orca 仍会保持 Worker 运行。启动时扫描，约每五分钟检查本机变化，到本机午夜或休眠错过刷新后重新检查。后台与面板共用扫描队列，复用未变化的数据并跳过不必要的缓存写入。状态栏读数十分钟后过期。连续三次扫描或缓存失败会暂停自动重试，可在面板点「刷新」。停用插件即可停止后台活动。
 - 优先采用 `ORCA_USER_DATA_PATH`，Windows 默认数据目录为 `%APPDATA%\orca`。读取本机统计文件，以只读方式查询 `profiles/local-default/profile-state.db`、`orchestration.db` 和 `agent-session-domain.db` 中的身份依据。检查用户目录下的 `.codex`、`.claude`、`.gemini/antigravity-cli`、`.local/share/opencode`、`.dsh/sessions` 和 Orca 托管账户下受支持的计量目录。自定义路径仅在 Worker 实际收到对应变量时生效。[Orca 1.4.321 的 Worker 环境变量白名单](https://github.com/stablyai/orca/blob/c1a350d99a4b432f682ab13b661423512e06d585/src/main/plugins/workers/parent-process/plugin-worker-env.ts#L50-L119)未包含 `DSH_HOME`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_DATA_HOME` 和 `OPENCODE_DB`。仅在终端设置 `DSH_HOME` 不会改变桌面插件的读取路径。宿主透传该变量时只接受绝对路径。无需读取凭据文件。详见[来源发现](scan.mjs)和[身份匹配](identity.mjs)。

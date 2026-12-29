@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process'
+import {shareCli} from './cli.mjs'
 import {randomUUID} from 'node:crypto'
 import {mkdtemp,writeFile,unlink,rmdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -6,10 +6,9 @@ import {join} from 'node:path'
 import {cardSvg} from './cards.mjs'
 import {annual,timeZone} from './annual.mjs'
 
-// Packaged Windows Orca supplies its own launcher to trusted workers. No PATH
-// search, shell, API endpoint, credentials, fallback upload or automatic retry.
-export function artifactClient(command=process.env.ORCA_CLI_COMMAND,run=execFile){
-  if(!/^[A-Z]:[\\/].*[\\/]orca\.exe$/i.test(command||''))return null
+export function artifactClient(command=process.env.ORCA_CLI_COMMAND,run){
+  const share=shareCli(command,run)
+  if(!share)return null
   return async svg=>{
     let dir,file,written=false,cleanup=false,result={state:'unknown'}
     try{
@@ -19,10 +18,7 @@ export function artifactClient(command=process.env.ORCA_CLI_COMMAND,run=execFile
         '<title>TokenFjord · Orca</title><style>body{margin:0;background:#101522}svg{display:block;width:100%;height:auto}</style>'+svg
       await writeFile(file,html,{flag:'wx',mode:0o600})
       written=true
-      const {error,stdout}=await new Promise(resolve=>{
-        run(command,['artifacts','share',file,'--json'],{windowsHide:true,shell:false,timeout:220000,maxBuffer:65536},
-          (error,stdout,stderr)=>resolve({error,stdout:stdout||stderr}))
-      })
+      const {error,stdout}=await share(file)
       const response=JSON.parse(stdout)
       const code=response.error?.code
       if(code==='artifact_sharing_disabled')result={state:'blocked'}

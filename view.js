@@ -669,11 +669,29 @@ async function save(remove) {
 window.orca?.document?.session?.().catch(()=>{})
 const languageKey='language.v1'
 async function start(){
-  let mode
-  try{mode=await window.orca.storage.get(languageKey)}catch{}
-  try{hideEmptyDays=await window.orca.storage.get(hideEmptyKey)===true}catch{}
-  applyLanguage(['en','zh'].includes(mode)?mode:'auto')
-  syncFilters()
+  // A retained sidebar no longer remounts to pick up preferences saved in Wide.
+  const reads=new Map()
+  async function readPreference(key){
+    const token=Symbol()
+    reads.set(key,token)
+    let value
+    try{value=await window.orca.storage.get(key)}catch{return}
+    if(reads.get(key)!==token)return
+    if(key===languageKey){
+      const mode=['en','zh'].includes(value)?value:'auto'
+      if(mode===$('language').value)return
+      applyLanguage(mode)
+      syncFilters()
+    }else{
+      if(hideEmptyDays===(value===true))return
+      hideEmptyDays=value===true
+    }
+    if(last)load()
+  }
+  if(!window.orca.document)window.orca.storage?.onDidChange?.(({key})=>{
+    if(key===languageKey||key===hideEmptyKey)readPreference(key)
+  })
+  await Promise.all([readPreference(languageKey),readPreference(hideEmptyKey)])
   $('language').onchange=async()=>{
     const next=$('language').value
     applyLanguage(next)

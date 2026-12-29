@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {connect} from './worker.mjs'
+import {usageClient} from './cli.mjs'
 import {firstDay,localDay} from './scan.mjs'
 
 const minute=60000,flush=()=>new Promise(resolve=>setImmediate(resolve))
@@ -14,7 +15,7 @@ function sample(n,at=Date.now()){
     rows:n?[row('a',n-1),row('b',1),row(null,77),row('missing',99),row('a',500,firstDay(at).at-1)]:[]}
 }
 
-function harness(t,now=new Date(2025,2,9,12).getTime(),disposable=false){
+function harness(t,now=new Date(2025,2,9,12).getTime(),disposable=false,openUsage=null){
   const time=t.mock.timers
   time.enable({apis:['Date','setTimeout'],now})
   const handlers={},updates=[],runs=[],posts=[],store=new Map([['language.v1','en']])
@@ -29,13 +30,142 @@ function harness(t,now=new Date(2025,2,9,12).getTime(),disposable=false){
       const dispose=()=>{onChange=null;storage.disposed=(storage.disposed||0)+1}
       return disposable?{dispose}:dispose
     }}
-  const stop=connect({host,storage,panels:{handle:(k,v)=>handlers[k]=v,post:(...args)=>posts.push(args)}},
-    opts=>new Promise((resolve,reject)=>runs.push({...opts,resolve,reject})))
+  const commands=new Map()
+  const stop=connect({host,storage,commands:{register:(k,v)=>{
+    commands.set(k,v)
+    return {dispose:()=>commands.delete(k)}
+  }},panels:{handle:(k,v)=>handlers[k]=v,post:(...args)=>posts.push(args)}},
+    opts=>new Promise((resolve,reject)=>runs.push({...opts,resolve,reject})),null,openUsage)
   t.after(stop)
-  return {...handlers,updates,runs,posts,storage,store,host,stop,time,last:()=>updates.at(-1),
+  return {...handlers,commands,updates,runs,posts,storage,store,host,stop,time,last:()=>updates.at(-1),
     tick:async ms=>{time.tick(ms);await flush()},
     done:async s=>{runs.at(-1).resolve(s);await flush()}}
 }
+
+const profile='C:\\Mock profile',command='D:\\Orca & Co\\resources\\bin\\orca.exe'
+const env={ORCA_CLI_COMMAND:command,ORCA_USER_DATA_PATH:profile,ORCA_ENVIRONMENT:'remote',ORCA_PAIRING_CODE:'private'}
+const install=profile+'\\plugins\\bearbrick.tokenfjord\\'+'a'.repeat(64)
+const success=pluginKey=>JSON.stringify({ok:true,result:{kind:'panel',pluginKey,panelId:'usage'}})
+
+test('today uses the workspace command in every state, without a panel RPC, scan or filter edit',async t=>{
+  const calls=[]
+  const client=usageClient(manifest,{root:install,env,run:(cmd,args,options,cb)=>{
+    calls.push({cmd,args,options})
+    cb(null,success('bearbrick.tokenfjord'))
+  }})
+  const h=harness(t,Date.now(),false,client)
+  const {statusBarItems:[item],commands:[entry],panels:[panel]}=manifest.contributes
+  assert.equal(item.id,'today')
+  assert.equal(item.command,entry.id)
+  assert.equal(entry.when,'workspace')
+  assert.equal(entry.action,undefined)
+  assert.equal(panel.id,'usage')
+  assert.equal(panel.whenHidden,'keep')
+  assert.match(item.tooltip,/打开统计面板.*Open dashboard/)
+  const click=h.commands.get(item.command)
+  assert.equal(h.openUsage,undefined)
+  await flush()
+  assert.equal(calls.length,0)
+  assert.match(h.last().text,/Pending/)
+  assert.match(h.last().tooltip,/Open dashboard/)
+  await click({command:'other.exe',pluginKey:'other.plugin',panel:'editor',args:['--editor','x']})
+  await h.done(sample(0))
+  assert.equal(h.last().text,'Today 0 tokens')
+  await click()
+  h.storage.set('language.v1','zh')
+  await h.tick(5*minute)
+  await h.done(sample(65944100))
+  assert.equal(h.last().text,'今日 6,594.41万 Token')
+  assert.match(h.last().tooltip,/打开统计面板/)
+  const prior=[...h.store],posts=h.posts.length
+  await click()
+  await click()
+  assert.deepEqual([...h.store],prior)
+  assert.equal(h.posts.length,posts)
+  assert.equal(h.runs.length,2)
+  assert.ok(h.runs.every(r=>r.background&&!r.force))
+  assert.equal(calls.length,4)
+  for(const {cmd,args,options} of calls){
+    assert.equal(cmd,command)
+    assert.deepEqual(args,['plugin','open','bearbrick.tokenfjord','--panel','usage','--environment','local','--json'])
+    assert.deepEqual(options.env,{ORCA_USER_DATA_PATH:profile})
+    assert.equal(options.shell,false)
+    assert.equal(options.windowsHide,true)
+    assert.ok(options.timeout>0&&options.timeout<30000)
+    assert.ok(options.maxBuffer<=65536)
+  }
+})
+
+test('open only the owning install, with the bundled launcher or the host resources on older Orca',async()=>{
+  const calls=[]
+  const run=(cmd,args,options,cb)=>{calls.push([cmd,args[2]]);cb(null,success(args[2]))}
+  const old={ORCA_USER_DATA_PATH:profile,ORCA_APP_RESOURCES_PATH:'D:\\Orca & Co\\resources'}
+  for(const [root,config] of [[install,old],[install.replace('bearbrick.','local.'),env],['D:\\src\\tokenfjord',env]]){
+    assert.equal(await usageClient(manifest,{root,env:config,run})(),true)
+  }
+  assert.deepEqual(calls,[[command,'bearbrick.tokenfjord'],[command,'local.tokenfjord'],[command,'local.tokenfjord']])
+  const client=(root,config=env,m=manifest)=>usageClient(m,{root,env:config,resources:null,run})
+  for(const root of [install+'\\nested',install.slice(0,-1),install.replace('bearbrick','other'),
+    install.replace(profile,'E:\\Elsewhere'),'relative'])assert.equal(client(root),null)
+  for(const path of [undefined,'','orca','orca.exe','C:\\temp\\orca.cmd','D:\\other.exe']){
+    assert.equal(client(install,{...env,ORCA_CLI_COMMAND:path}),null)
+  }
+  assert.equal(client(install,{ORCA_CLI_COMMAND:command}),null)
+  assert.equal(client(install,env,{id:'other'}),null)
+  assert.equal(client(install,env,{...manifest,publisher:'other'}),null)
+})
+
+test('coalesce presses, cancel on host abort and disable, release registration and ignore stale presses',async t=>{
+  const calls=[]
+  const h=harness(t,Date.now(),false,signal=>new Promise(resolve=>{
+    calls.push(signal)
+    signal.addEventListener('abort',()=>resolve(false),{once:true})
+  }))
+  const click=h.commands.get('openUsage'),host=new AbortController()
+  const first=click(null,{signal:host.signal})
+  await click()
+  assert.equal(calls.length,1)
+  host.abort()
+  await first
+  await click(null,{signal:host.signal})
+  assert.equal(calls.length,1)
+  const second=click()
+  h.stop()
+  await second
+  await click()
+  assert.equal(h.commands.size,0)
+  assert.equal(calls.length,2)
+  assert.ok(calls.every(signal=>signal.aborted))
+})
+
+test('failed CLI requests are sanitized, never retried automatically and recover on a new press',async t=>{
+  const replies=[
+    [Error('private'),JSON.stringify({ok:false,error:{code:'no_workspace'}})],
+    [Error('ENOENT private')],[Error('timeout private')],[null,'private'],
+    [null,success('local.tokenfjord')],[null,success('bearbrick.tokenfjord')]
+  ]
+  const client=usageClient(manifest,{root:install,env,run:(_cmd,_args,_opts,cb)=>cb(...replies.shift())})
+  const h=harness(t,Date.now(),false,client),click=h.commands.get('openUsage')
+  for(let i=5;i>0;i--){
+    await assert.rejects(click(),{message:'Open TokenFjord from the right sidebar.'})
+    await h.tick(30000)
+    assert.match(h.last().tooltip,/Retry or use the whale tail/)
+    assert.equal(replies.length,i)
+  }
+  await click()
+  await h.done(sample(42))
+  assert.equal(h.last().text,'Today 42 tokens')
+  assert.match(h.last().tooltip,/Open dashboard/)
+})
+
+test('a missing launcher leaves measurements and the regular panel available',async t=>{
+  const h=harness(t)
+  await assert.rejects(h.commands.get('openUsage')(),/right sidebar/)
+  h.storage.set('language.v1','zh')
+  await h.done(sample(42))
+  assert.match(h.last().tooltip,/打开失败/)
+  assert.equal((await h.view({range:7})).report.total.total,42)
+})
 
 test('resident worker starts without a panel, reports exact local totals and ignores temporary filters',async t=>{
   const h=harness(t)

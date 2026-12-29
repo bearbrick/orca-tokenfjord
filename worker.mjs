@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {registerCards,artifactClient} from './share.mjs'
+import {usageClient} from './cli.mjs'
 import {freshness,timeZone} from './annual.mjs'
 import {watchToday} from './status.mjs'
 import {settings,validRates,rateId,canFill} from './pricing.mjs'
@@ -7,12 +8,13 @@ import {incremental,storedRateId} from './incremental.mjs'
 import {firstDay} from './scan.mjs'
 import {query,edit,restore,trackingChoice} from './groups.mjs'
 
-const {version}=JSON.parse(readFileSync(new URL('./orca-plugin.json',import.meta.url),'utf8'))
+const manifest=JSON.parse(readFileSync(new URL('./orca-plugin.json',import.meta.url),'utf8'))
+const {version}=manifest
 
 // Orca validates replies before serialization, including progress without a snapshot.
 const jsonReply=value=>JSON.parse(JSON.stringify(value))
 
-export function connect(orca,build=incremental,client=artifactClient()) {
+export function connect(orca,build=incremental,client=artifactClient(),openUsage=usageClient(manifest)) {
   let snapshot, running=false, progress,failed=false, writes=Promise.resolve()
   let queued=false,rebuilding=false,decodeFailed=false,stopped=false
   const read=async()=>restore(await orca.storage.get('folders.v1')).state
@@ -131,6 +133,7 @@ export function connect(orca,build=incremental,client=artifactClient()) {
           next.push({id,rates:cmd.rates})
         }
         await orca.storage.set('prices.v1',{rev:rev+1,list:next})
+        notify()
         return {ok:true}
       }catch(e){return {error:e.message}}
     }
@@ -142,19 +145,39 @@ export function connect(orca,build=incremental,client=artifactClient()) {
       try {
         const state=edit(await read(),cmd,snapshot.members)
         await orca.storage.set('folders.v1',state)
+        notify()
         return {ok:true,id:cmd.remove?'all':cmd.id||state.folders.at(-1).id}
       } catch(e) {return {error:e.message}}
     }
     writes=writes.then(run,run)
     return writes
   })
+  // The status button and palette share this command. No panel RPC or filter changes.
+  let opening
+  const command=orca.commands?.register('openUsage',async(_args,{signal}={})=>{
+    if(stopped||opening||signal?.aborted)return
+    opening=new AbortController()
+    const cancel=signal?AbortSignal.any([signal,opening.signal]):opening.signal
+    let opened=false
+    try{
+      opened=await openUsage?.(cancel)
+    }catch{
+      // Never send CLI output, profile paths or spawn errors back to the host.
+    }finally{opening=undefined}
+    if(cancel.aborted)return
+    bar?.navigation(!opened)
+    if(!opened)throw Error('Open TokenFjord from the right sidebar.')
+  })
   if(orca.host?.call&&orca.host.has?.('statusBar.update')!==false){
     bar=watchToday(orca,()=>start(false,true),tracking)
     start(false,true)
   }
   return ()=>{
+    if(stopped)return
     stopped=true
     queued=false
+    opening?.abort()
+    command?.dispose()
     bar?.stop()
   }
 }
