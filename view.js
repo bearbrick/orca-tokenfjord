@@ -96,7 +96,7 @@ async function toggleEmptyDays(){
   showLatestDay()
   try{await window.orca.storage.set(hideEmptyKey,hideEmptyDays)}catch{}
 }
-const person=m=>(m.type==='bot'?'Bot':m.historical?tr("历史项目"):tr("项目"))+' · '+(m.missing?tr("成员缺失"):m.historical?m.name.replace(/^历史仓库 · /,tr("历史仓库 · ")):m.name)+' · '+m.id.slice(-8)
+const person=m=>(m.type==='workspace'?tr("Orca 工作区"):m.type==='bot'?'Bot':m.historical?tr("历史项目"):tr("项目"))+' · '+(m.missing?tr("成员缺失"):m.historical?m.name.replace(/^历史仓库 · /,tr("历史仓库 · ")):m.name)+' · '+m.id.slice(-8)
 const folderName=k=>k==='loose'?tr("未分组"):last.state.folders.find(f=>f.id===k)?.name
 function label(k){const m=last.members.find(m=>m.key===k);return m?person(m):folderName(k)||tr("全部")}
 function rank(title,rows,action,base){
@@ -117,6 +117,7 @@ function coverage(data){
   if(!count('sessions')) return tr("没有可核验的用量")
   if(count('failed')) labels.push(countText(count('failed')," 份文件读取失败","file failed","files failed"))
   if(count('unmatched')) labels.push(countText(count('unmatched')," 个会话句柄无计量","unmetered handle"))
+  if(!issues&&data.dshLimited)labels.push(tr("DeepSeek · 已计量但无唯一归属"))
   if(issues) labels.push(countText(issues," 类扫描提示","scan notice"))
   return labels.length?labels.join(' · '):tr("已扫描本地来源 · 无扫描异常")
 }
@@ -493,8 +494,13 @@ function sourceInfo(data){
   box.hidden=!data.stats
   if(!data.stats)return
   box.querySelector('summary').textContent=tr("来源覆盖")
+  const gap=data.report.dshUnassigned
+  const excluded=gap?.n?countText(gap.n," 笔","record")+' · '+num(gap.total)+(en()?' tokens':' Token'):
+    !gap?tr("缺少统计起点"):data.stats.DeepSeek?.sessions?tr("本期没有符合条件的记录"):tr("没有可核验的用量")
   const selected=data.report.agents.map(a=>esc(agentName(a.key))+' · '+countText(a.sessions," 个会话","session")+' · '+num(a.total)+(en()?' tokens':' Token'))
   box.querySelector('div').innerHTML='<b>'+tr("当前筛选")+'</b><small>'+(selected.join(' / ')||tr("暂无记录"))+'</small>'+
+    '<b>'+tr("DeepSeek · 已计量但无唯一归属")+'</b><small>'+excluded+'</small>'+
+    '<small>'+tr("去重后仅按统计起点和日期筛选，不计入用量或费用。")+'</small>'+
     '<b>'+tr("扫描概况（筛选前）")+'</b>'+Object.entries(data.stats).map(([key,v])=>
     '<small>'+esc(agentName(key))+' · '+countText(v.files," 份文件","file")+' · '+
     countText(v.sessions," 个计量会话","metered session")+' · '+
@@ -623,7 +629,7 @@ function openFolder(id=''){
     const checked=!conflict&&f?.keys.includes(m.key)
     return `<label><input type="checkbox" value="${esc(m.key)}" ${checked?'checked':''} ${m.missing&&!checked?'disabled':''}>
     <span>${esc(person(m))}<small>${esc(m.host)} · ${esc(m.id)} · ${conflict?tr("分组冲突，待选择 · "):''}${esc(groups.map(x=>x.name).join(' / ')||tr("未分组"))}</small></span></label>`
-  }).join('')||'<small>'+tr("还没有可识别的 Bot 或项目，可先保存空文件夹。")+'</small>'
+  }).join('')||'<small>'+tr("还没有可识别的成员，可先保存空文件夹。")+'</small>'
   if(!$('editor').open) $('editor').showModal()
   $('form').scrollTop=0
   $('choices').scrollTop=0

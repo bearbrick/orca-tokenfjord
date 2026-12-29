@@ -178,7 +178,7 @@ function materialize(blocks,index,start,at,issues){
     replay(data??unpack(buf),agent,String(++order).padStart(10,'0'),set,warn)
   }
   const sessions=Object.fromEntries(agents.map(a=>[a,new Set()]))
-  const rows=set.finish(index,sessions)
+  const unassigned=new Map(),rows=set.finish(index,sessions,unassigned)
   for(const agent of agents){
     const s=stats[agent],native=sessions[agent]
     if(!s.files)warn(agent+' 未发现数据文件')
@@ -187,8 +187,8 @@ function materialize(blocks,index,start,at,issues){
   }
   stats.DeepSeek.failed=issues.get('DeepSeek · 读取失败')??0
   stats.DeepSeek.files+=stats.DeepSeek.failed
-  const dshLimited=[...issues.keys()].some(k=>k.startsWith('DeepSeek · '))
-  return {rows,members:index.members,at,start,stats,dshLimited,issues:[...issues].map(([kind,n])=>({kind,n,examples:[]}))}
+  const dshLimited=unassigned.size>0||[...issues.keys()].some(k=>k.startsWith('DeepSeek · '))
+  return {rows,members:index.members,at,start,stats,dshLimited,dshUnassigned:[...unassigned.values()],issues:[...issues].map(([kind,n])=>({kind,n,examples:[]}))}
 }
 
 export async function incremental({home=os.homedir(),env=process.env,root=dataRoot(env,home),

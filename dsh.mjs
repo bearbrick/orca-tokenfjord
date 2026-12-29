@@ -15,27 +15,28 @@ export function settleDsh(ids){
   rows.sort((a,b)=>a.idx-b.idx)
   for(const r of rows){
     if(r.kind==='compaction/summary')continue
-    const prior=last.get(r.sid)
+    // Slots include the native session. A later replay can follow other steps.
+    const prior=last.get(r.slot)
     if(r.kind==='llm/retry-started'){
       ids.delete(r.agent+'/'+r.key)
-      if(prior?.slot===r.slot)last.delete(r.sid)
+      last.delete(r.slot)
       continue
     }
-    if(prior&&prior.slot===r.slot)ids.delete(prior.agent+'/'+prior.key)
-    last.set(r.sid,r)
+    if(prior)ids.delete(prior.agent+'/'+prior.key)
+    last.set(r.slot,r)
   }
 }
 
 function call(sid,seq,time,u,source,mask,warn){
-  if(!valid(time)||!sane(time))return warn('无请求时间',seq)
-  if(!u)return warn('无结算用量',seq)
+  if(!valid(time)||!sane(time))return void warn('无请求时间',seq)
+  if(!u)return void warn('无结算用量',seq)
   const {inputTokens:plain,outputTokens:out,reasoningTokens:reason,
     cacheReadTokens:read,cacheWriteTokens:write,totalTokens:total}=u
   const sum=plain+out+(read??0)+(write??0)
   if(![plain,out,sum].every(valid)||![reason,read,write,total].every(x=>x===undefined||valid(x))||
      reason>out||!valid(total??sum)||!(total??sum)||total<sum||
      (read!==undefined&&write!==undefined?total!==undefined&&total!==sum:total===undefined))
-    return warn('结算分项不完整或冲突',seq)
+    return void warn('结算分项不完整或冲突',seq)
   const input=(total??sum)-out,cache=input-plain
   // A total sometimes proves combined cache use but not its split.
   const writes=write??(read!==undefined?cache-read:cache?null:0)

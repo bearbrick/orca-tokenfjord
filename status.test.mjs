@@ -167,6 +167,19 @@ test('a missing launcher leaves measurements and the regular panel available',as
   assert.equal((await h.view({range:7})).report.total.total,42)
 })
 
+test('Today includes local workspaces and excludes unowned DeepSeek counters',async t=>{
+  const h=harness(t)
+  await flush()
+  const s=sample(444)
+  s.members[0].type='workspace'
+  s.dshUnassigned=[{day:localDay(s.at),n:2,total:256}]
+  await h.done(s)
+  assert.equal(h.last().text,'Today 444 tokens')
+  const {report}=await h.view({range:'all'})
+  assert.deepEqual(report.dshUnassigned,{n:2,total:256})
+  assert.equal(report.total.total,444)
+})
+
 test('resident worker starts without a panel, reports exact local totals and ignores temporary filters',async t=>{
   const h=harness(t)
   await flush()
@@ -179,7 +192,7 @@ test('resident worker starts without a panel, reports exact local totals and ign
   assert.match(h.last().text,/Pending/)
   await h.done(sample(123456))
   assert.equal(h.last().text,'Today 123.46K tokens')
-  assert.match(h.last().tooltip,/123,456 tokens.*\n.*projects and bots\n.*As of/)
+  assert.match(h.last().tooltip,/123,456 tokens.*\n.*attributed members\n.*As of/)
   const count=h.updates.length
   const q={range:'custom',from:'2025-03-09',to:'2025-03-09'}
   const {version,report}=await h.view(q)

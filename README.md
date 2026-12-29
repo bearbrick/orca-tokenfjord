@@ -1,12 +1,14 @@
 # <img src="docs/icon.png" alt="" width="48"> TokenFjord（鲸湾）
 
-[简体中文](README.zh-CN.md) · Orca desktop · Windows, macOS, Linux · 1.0.5
+[简体中文](README.zh-CN.md) · Orca desktop · Windows, macOS, Linux · 1.0.6
 
 Find out which project, bot or model drove a spike in token usage. TokenFjord reads local usage records, groups them by Orca identity and estimates the equivalent API cost in USD. Open the dashboard in English or Simplified Chinese. **Auto** follows the Orca language when available, otherwise the browser language. Choose **English** or **中文** in the header to save a local preference. The two views read this preference when opened. System date pickers can follow your OS language.
 
 ![Wide view with seven daily bars, input and output totals, model rankings and project costs](docs/overview.png)
 
 *All screenshots use synthetic events and fictitious projects rendered with the plugin UI in a local browser preview.*
+
+Version 1.0.6 keeps the existing permissions and pricing.
 
 ## Install from GitHub
 
@@ -19,12 +21,12 @@ On Linux, use `orca-ide` in place of `orca` in all examples outside an Orca term
 **Before approving**, review the [worker](worker.mjs) and the access described below. In an Orca terminal, run
 
 ```sh
-orca plugin install bearbrick/orca-tokenfjord@v1.0.5 --json
+orca plugin install bearbrick/orca-tokenfjord@v1.0.6 --json
 ```
 
 On first install, expect `approval_required` (exit 3). Check the repository, commit, publisher `bearbrick`, contributions and permissions. If you trust them, run the exact command in `error.data.command` with its approval fingerprint. Orca pins the resolved commit. **Review every update.** Updates from a version tag follow the newest version tag. An update with unchanged grants from the same repository may run new code without asking again. Inspect the changes before updating.
 
-**Version 1.0.5 requests no additional access over 1.0.4.** If upgrading from an earlier version than 1.0.4, approve the `openUsage` command and its **Today** status bar binding. Both use the official Orca CLI to open the dashboard for this installation locally. To update or uninstall, use the corresponding command.
+**Version 1.0.6 requests no additional access over 1.0.4.** If upgrading from an earlier version than 1.0.4, approve the `openUsage` command and its **Today** status bar binding. Both use the official Orca CLI to open the dashboard for this installation locally. To update or uninstall, use the corresponding command.
 
 ```sh
 orca plugin update bearbrick.tokenfjord --json
@@ -35,12 +37,12 @@ The Git install uses `bearbrick.tokenfjord`. Inspecting a folder shows `local.to
 
 ## Explore the dashboard
 
-The badge beside the title shows the installed manifest version. **Today** on the right of the desktop status bar counts all attributed local projects and bots for this local day, subject to **Usage start**. Temporary dashboard filters have no effect. Hover for the exact count, scope and snapshot time. **Pending** indicates a missing first use date, an expired or failed scan, or a scan still needed. A confirmed empty day shows zero. In **Auto**, the worker uses the system locale until a view supplies the Orca language.
+The badge beside the title shows the installed manifest version. **Today** on the right of the desktop status bar counts all attributed local members for this local day, subject to **Usage start**. Temporary dashboard filters have no effect. Hover for the exact count, scope and snapshot time. **Pending** indicates a missing first use date, an expired or failed scan, or a scan still needed. A confirmed empty day shows zero. In **Auto**, the worker uses the system locale until a view supplies the Orca language.
 
 - **Quick check** — With a workspace open, click the **Today** icon or text, or focus it and press Enter or Space. This opens **TokenFjord** in the right sidebar. The first scan can take time. The default covers seven local calendar days including today. Returning keeps your filters while Orca retains the hidden page. You can also click the whale tail in the sidebar or run `orca plugin open bearbrick.tokenfjord --panel usage --json` for the marketplace version.
 - **Investigate a spike** — Choose **+ → TokenFjord · Wide / 宽版** in the tab bar. This opens a dashboard in an untitled editor. No file needs saving. Click a bar to inspect a day, then a model or member to narrow the results. **Details** shows individual events. **Reset** resets filters. English totals use K, M and B. Hover over a metric for its exact value.
 - **Daily usage** — Turn on **Hide inactive days** to hide only days with zero tokens under the current filters. Days with free or unpriced tokens stay visible. The switch starts off and remembers your choice locally.
-- **Compare related work** — Use **New folder** to group projects and bots. In **Manage folders**, moving a member moves its history too. Deleting a group keeps its members and usage. Groups plus **Ungrouped** cover all attributed usage. **Orca worktrees only** restricts the view to worktrees.
+- **Compare related work** — Use **New folder** to group projects, Orca workspaces and bots. In **Manage folders**, moving a member moves its history too. Deleting a group keeps its members and usage. Groups plus **Ungrouped** cover all attributed usage. **Orca worktrees only** restricts the view to worktrees.
 
 | Agent filter and DeepSeek in the sidebar | Folders and rates |
 | --- | --- |
@@ -67,6 +69,10 @@ Use the share icon in either dashboard. **Fjord Leap** opens automatically. Sele
 **DeepSeek coverage.** This agent represents the standalone Harness. DeepSeek calls from OpenCode stay under OpenCode. The reader targets dsh 0.3.0-rc.3, using `session.v4.jsonl` or its concatenated `.zstd` frames under `~/.dsh/sessions`. It counts settled usage, the last stream sample when needed, separate retries and metered compaction summaries. A retry without model evidence stays **Unknown model**. In the optional `.segments/sessions.sqlite` v2/v3 store, only synchronized `llm_calls` v1 rows matched to events are usable. Attempts without a derived count can be missing. Inherited fork prefixes are excluded. After merging both stores by session ID and event sequence, an update replaces the last settlement on the same turn and step unless a matching retry started. Missing retry metadata cannot establish a separate charge. Conflicts, unsupported logs, missing timestamps, incomplete counts and ambiguous ownership can reduce coverage. Expand **Source coverage** for diagnostics. The scan summary describes local files and metered sessions before dashboard filters.
 
 **DeepSeek estimates.** The [API price snapshot](https://api-docs.deepseek.com/quick_start/pricing/) of December 27, 2026 applies to exact `deepseek-official` and `deepseek-account` routes with known cache splits and no cache writes. Per million tokens, uncached input / cache read / output cost $0.15 / $0.003 / $0.60 for `deepseek-flash` (also its documented legacy aliases `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp`) or $0.66 / $0.022 / $1.98 for `deepseek-v4-pro` off-peak. Peak rates are double. Event times in [01:00,04:00) or [06:00,10:00) UTC on weekdays use peak rates except Chinese public holidays ([2026](https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm), [2027](https://www.gov.cn/zhengce/content/202611/content_7085101.htm)). Weekends are always off-peak. Potential peak windows outside the calendar and routes with cache writes have no built-in price. An unknown cache split preserves the total without a price. These are current equivalents at settlement time, which can differ from request start, historical rates and account charges. Search, OCR and other non-token fees are excluded.
+
+**Orca folder workspaces.** A native handle can identify a local folder workspace even when it has no project or active bot. Its member key uses the local host and exact workspace ID. Host-created folders require a unique local profile entry. A chat marked with bot context needs an explicit owner-only principal and no competing bot or worker claim. This attributes usage to the workspace only. It makes no claim about a previous bot. Renaming a workspace preserves its group. Worktrees only excludes these folders. Opening or refreshing resolves the cached events again.
+
+**Source coverage.** The DeepSeek line counts metered events and tokens without a unique owner after deduplication, using Usage start and the date range only. Other filters have no effect. These events stay out of totals, costs, groups, details, Today and annual cards. Missing measurements appear separately in the unfiltered scan summary. Context estimates and undated session totals are never added. Unversioned `session.jsonl` and both `.zst` and `.zstd` variants must pass the same v4 checks. Replayed steps are reconciled across days and files, even with other steps in between.
 
 **Attribution.** Native session IDs connect events to local workspaces, projects and bot chats. Dispatched workers count toward their own projects when identifiable. For sources other than dsh, without a direct mapping, only an exact, unambiguous local root can qualify. A shared name or parent directory is insufficient. POSIX paths preserve case, including on macOS. If only a differently spelled path is available, the event may be omitted. Windows drive and UNC paths retain case-insensitive matching. A session known only on a remote host cannot use a local path as a fallback. Missing or conflicting evidence, deleted logs and remote-only sessions can leave gaps. Local activity outside Orca using the same root may be included.
 

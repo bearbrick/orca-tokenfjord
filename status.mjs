@@ -1,5 +1,5 @@
 import {localDay} from './scan.mjs'
-import {trackingStart} from './groups.mjs'
+import {isMember,trackingStart} from './groups.mjs'
 
 const interval=5*60000
 const zone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -7,7 +7,7 @@ const zone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone
 // The incremental ledger already contains differenced, deduplicated events.
 // No dashboard filters, folder assignments or price queries are needed.
 function todayTotal(snapshot,day){
-  const owners=new Set(snapshot.members.filter(m=>!m.missing&&['bot','project'].includes(m.type)).map(m=>m.key))
+  const owners=new Set(snapshot.members.filter(isMember).map(m=>m.key))
   let total=0
   for(const r of snapshot.rows){
     if(r.day!==day||!Number.isFinite(r.at)||!r.owner||!owners.has(r.owner))continue
@@ -58,7 +58,7 @@ export function watchToday(orca,refresh,tracking){
       const action=openFailed?(zh?'打开失败，请重试或点右侧鲸尾':'Retry or use the whale tail in the right sidebar'):
         (zh?'打开统计面板':'Open dashboard')
       const tooltip='TokenFjord · '+today+' · '+(total==null?pending:total.toLocaleString(locale)+(zh?' Token':' tokens'))+
-        '\n'+(zh?'本机今日 · 全部已归属项目和 Bot':'Local day · All attributed projects and bots')+'\n'+reason+
+        '\n'+(zh?'本机今日 · 全部已归属成员':'Local day · All attributed members')+'\n'+reason+
         '\n'+action
       if(last===tooltip)return
       await orca.host.call('statusBar.update',{id:'today',text,tooltip})

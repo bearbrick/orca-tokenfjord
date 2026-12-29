@@ -13,6 +13,8 @@ import {labels} from './labels.mjs'
 import {query} from './groups.mjs'
 import {quote,rateId} from './pricing.mjs'
 import {restoreCache,unpack,commit} from './cache.mjs'
+import {watchToday} from './status.mjs'
+import {annual} from './annual.mjs'
 import {connect} from './worker.mjs'
 
 const sid='synthetic-ID',cwd='C:/Synthetic-folder',ws='repo::'+cwd,owner=identity('project','test')
@@ -384,4 +386,283 @@ test('dsh · unsupported generation or damaged archive surfaces a gap without lo
   assert.equal(recovered.rows.length,1)
   assert.ok(!recovered.dshLimited)
   assert.equal(recovered.stats.DeepSeek.failed,0)
+})
+
+// A workspace claim is independent of bot ownership and cannot match by path.
+test('folder identities require complete local evidence, preserve bots and reject ambiguous claims',()=>{
+  const f={id:'plain',name:'Example',creator:'host',executionHostId:'local',connectionId:null,folderPath:cwd}
+  const s={...session,ws:'folder:plain',kind:'folder'}
+  const data={sessions:[s],folders:[f]},key=identity('workspace',s.ws)
+  const ownerOf=options=>resolveIndex({...data,...options}).resolve({...s,cwd}).owner
+  assert.equal(ownerOf({}),key)
+  const marked={botChats:[s.chat],sessions:[{...s,context:true}]}
+  assert.equal(ownerOf(marked),null)
+  assert.equal(ownerOf({...marked,ownerChats:[s.chat]}),key)
+  for(const change of [{partial:true},{incomplete:true},{workers:[s.chat]},
+    {folders:[f,f]},{folders:[{...f,connectionId:'ssh'}]},{folders:[{...f,hostId:'ssh'}]},
+    {folders:[{...f,creator:'bot'}]},{folders:[{...f,botId:'deleted'}]},
+    {folderClaims:[{...s,chat:'old',context:true,sid:null}]},{sessions:[{...s,kind:'git-worktree'}]},
+    {sessions:[{...s,host:'remote'}]},{sessions:[s,{...s,chat:'other',host:'remote',ws:'other'}]},
+    {sessions:[s,{...s,chat:'other',ws:'folder:other'}]},
+    {workspaces:[{id:s.ws,kind:'folder',hostId:'remote'}]},
+    {bots:[{id:'foreign',hostId:'ssh',folderWorkspaceId:f.id}]},
+    {sessions:[s,{...s,chat:'retired',context:true,sid:'other'}]}])
+    assert.equal(ownerOf(change),null,JSON.stringify(change))
+  const bot={id:'active',hostId:'local',folderWorkspaceId:f.id}
+  assert.equal(ownerOf({...marked,ownerChats:[s.chat],bots:[bot]}),identity('bot','active'))
+  assert.equal(ownerOf({bots:[bot]}),null)
+  assert.equal(resolveIndex(data).resolve({...s,sid:'missing',cwd}).owner,null)
+})
+
+test('folder owner-only projection reassigns cached events without a rebuild, gaps stay out of totals',async t=>{
+  const {put,options,run,file}=setup(t)
+  const folder='folder:desk',member=identity('workspace',folder)
+  const orphan={...header,id:'unmapped'}
+  put(msg(0),msg(1,later))
+  fs.writeFileSync(file('other',true),line(orphan)+line(msg(0))+line(msg(1,later)))
+  fs.writeFileSync(file('copy',true),line(orphan)+line(msg(0)))
+  const {root}=options
+  function database(name,fill){
+    const target=path.join(root,name)
+    fs.mkdirSync(path.dirname(target),{recursive:true})
+    const db=new DatabaseSync(target)
+    try{fill(db)}finally{db.close()}
+  }
+  database('profiles/local-default/profile-state.db',db=>{
+    db.exec('create table profile_state_documents(domain,payload);create table profile_state_document_parts(domain,part_key,payload)')
+    const row=db.prepare('insert into profile_state_documents values(?,?)')
+    row.run('bots','[]')
+    row.run('folderWorkspaces',JSON.stringify([{id:'desk',executionHostId:'local',connectionId:null,name:'Example',creatorProvenance:{kind:'host'}}]))
+  })
+  database('agent-session-domain.db',db=>{
+    db.exec('create table agent_session_records(session_id,record_json)')
+    const insert=db.prepare('insert into agent_session_records values(?,?)')
+    const handle={agent:'dsh',transport:'acp',nativeId:sid}
+    insert.run('test',JSON.stringify({location:{workspaceKind:'folder',workspaceId:folder,executionHostId:'local'},
+      botContextKeys:{},providerHandleChain:[{handle},{handle},{handle:{agent:'dsh',threadId:orphan.id}},
+        {handle:{agent:'dsh',transport:'invalid',nativeId:orphan.id}}]}))
+  })
+  database('orchestration.db',db=>{
+    db.exec('create table dispatch_contexts(assignee_orca_session_id); create table bot_conversation_acts_for(session_id,acts_for,triggered_by,list_holder,automation_id)')
+    db.prepare('insert into bot_conversation_acts_for values(?,?,null,null,null)').run('test','[{"kind":"bot"}]')
+  })
+  const opts={index:undefined},metrics={}
+  const before=await run(opts)
+  assert.equal(before.rows.length,0)
+  assert.equal(before.dshUnassigned.reduce((n,b)=>n+b.n,0),4)
+  database('orchestration.db',db=>db.prepare('update bot_conversation_acts_for set acts_for=?').run('[{"kind":"owner"}]'))
+  let warm
+  const hot=await run({...opts,metrics,warm:s=>{warm=s}})
+  assert.equal(metrics.hits,3)
+  const cold=await run({...opts,force:true}),reference=await scan({...options,...opts})
+  const state={rev:1,folders:[{id:'g-1',name:'Workspace',keys:[member]}]}
+  for(const snapshot of [hot,warm,cold,reference]){
+    const report=(q={},tracking)=>query({...snapshot,start},state,{range:'all',...q},Date.now(),undefined,tracking)
+    const all=report({scope:'g-1'})
+    assert.deepEqual(all.dshUnassigned,{n:2,total:320})
+    assert.deepEqual([all.total.total,all.global.total,all.total.n,all.detail.length,all.pricing[0].n],[320,320,2,2,2])
+    assert.ok(all.detail.every(r=>r.owner===member))
+    assert.equal(report({worktree:true}).total.total,0)
+    assert.deepEqual(report({worktree:true,agent:'OpenCode'}).dshUnassigned,all.dshUnassigned)
+    assert.deepEqual(report({range:'custom',from:start.day,to:start.day}).dshUnassigned,{n:1,total:160})
+    assert.deepEqual(report({},{mode:'custom',day:localDay(later)}).dshUnassigned,{n:1,total:160})
+    assert.equal(query({...snapshot,start:null},null,{range:'all'}).dshUnassigned,null)
+  }
+  assert.deepEqual(hot.rows,cold.rows)
+  assert.deepEqual(hot.rows,warm.rows)
+  assert.ok(hot.rows.every(r=>r.wt===false))
+  assert.ok(hot.dshUnassigned.every(bin=>Object.keys(bin).sort().join()==='day,n,total'))
+  for(const {buf} of restoreCache(options.dir).blocks.values())
+    assert.doesNotMatch(JSON.stringify(unpack(buf)),/folder:desk|Example|unmapped|synthetic/i)
+})
+
+test('dsh · interleaved replay replaces its own slot unless a real retry separates it',async t=>{
+  const {put,run,file}=setup(t)
+  const other=update(1,0,1)
+  fs.writeFileSync(file('copy',true),line(header)+line(attempt)+line(other))
+  for(const retrying of [false,true]){
+    put(attempt,other,...(retrying?[{...retry,seq:2}]:[]),update(retrying?3:2))
+    const snap=await run()
+    assert.deepEqual(snap.rows.map(r=>r.total).sort(),retrying?[160,180,180]:[180,180])
+    assert.deepEqual((await run({force:true})).rows,snap.rows)
+  }
+})
+
+test('dsh · compressed and unversioned names require v4 evidence and share one ledger',async t=>{
+  const {file,run}=setup(t)
+  const dir=path.dirname(file())
+  fs.writeFileSync(path.join(dir,'session.jsonl.zst'),zstdCompressSync(line(header)+line(msg(0))))
+  fs.writeFileSync(path.join(dir,'session.v4.jsonl.zst'),zstdCompressSync(line(header)+line(msg(0))+line(msg(1))))
+  fs.writeFileSync(path.join(dir,'session.jsonl'),line({...header,id:'unknown',version:3})+line(msg(0)))
+  const snap=await run()
+  assert.equal(snap.stats.DeepSeek.files,3)
+  assert.equal(snap.rows.length,2)
+  assert.equal(snap.dshUnassigned.length,0)
+  assert.ok(snap.issues.some(x=>x.kind.includes('会话格式')))
+})
+
+function folderFixture(t){
+  const {put,options,run}=setup(t)
+  const {root}=options
+  const folder={id:'x',name:'Local',folderPath:cwd,creatorProvenance:{kind:'host'},projectGroupId:'g',connectionId:null}
+  const group={id:'g',connectionId:null},bot={id:'b',hostId:'local',folderWorkspaceId:'home',chatSessionId:'primary'}
+  const handover={installationId:'here',botId:'b',how:'handed-over'}
+  const api={id:'folder:x',kind:'folder',hostId:null,projectId:null,path:cwd}
+  put(msg(0,Date.now(),{...usage,inputTokens:273,totalTokens:333}))
+  function db(name,fn){
+    const file=path.join(root,name)
+    fs.mkdirSync(path.dirname(file),{recursive:true})
+    const handle=new DatabaseSync(file)
+    try{fn(handle)}finally{handle.close()}
+  }
+  function profile(f=folder,g=group,b=bot,repos=[{id:'repo',projectGroupId:'g'}],extraGroups=[]){
+    db('profiles/local-default/profile-state.db',d=>{
+      d.exec('create table if not exists profile_state_documents(domain primary key,payload);create table if not exists profile_state_document_parts(domain,part_key,payload)')
+      const insert=d.prepare('insert or replace into profile_state_documents values(?,?)')
+      if(repos===null)d.exec("delete from profile_state_documents where domain='repos'")
+      for(const [k,rows] of Object.entries({folderWorkspaces:[f],projectGroups:[g,...extraGroups],bots:[b],...(repos===null?{}:{repos}),
+        projectHostSetups:repos?.some(r=>r.id==='repo')?[{repoId:'repo',hostId:'local'}]:[]}))
+        insert.run(k,JSON.stringify(rows))
+    })
+  }
+  profile({...folder,executionHostId:'local'})
+  fs.writeFileSync(path.join(root,'host-installation.json'),JSON.stringify({installationId:'here'}))
+  db('agent-session-domain.db',d=>{
+    d.exec('create table agent_session_records(session_id,record_json)')
+    const handle={agent:'dsh',transport:'acp',nativeId:sid}
+    d.prepare('insert into agent_session_records values(?,?)').run('chat',JSON.stringify({
+      location:{workspaceId:api.id,workspaceKind:'folder',executionHostId:'local'},
+      providerHandleChain:[{handle},{handle}]}))
+  })
+  db('orchestration.db',d=>{
+    d.exec('create table dispatch_contexts(assignee_orca_session_id);create table bot_conversation_acts_for(session_id,acts_for,triggered_by,list_holder,automation_id)')
+    d.prepare('insert into bot_conversation_acts_for values(?,?,null,null,null)').run('chat','[{"kind":"owner"}]')
+  })
+  const index=undefined,resident={}
+  async function pass(mode='full',row=api,extra={}){
+    const host={call:async key=>{
+      if(key==='project.list')return {projects:[]}
+      if(mode==='failed')throw Error('offline')
+      if(mode==='truncated')return {truncated:true,workspaces:Array.from({length:500},(_,i)=>({...api,id:'folder:other-'+i}))}
+      return {workspaces:[row]}
+    }}
+    return run({host,index,resident,...extra})
+  }
+  async function verify(expected=null,mode='full',row=api){
+    let warm
+    const metrics={},snap=await pass(mode,row,{metrics,warm:s=>{warm=s}})
+    assert.equal(metrics.hits,1)
+    const residentSnap=await pass(mode,row,{background:true})
+    const cold=await pass(mode,row,{force:true})
+    for(const s of [warm,snap,residentSnap,cold]){
+      assert.deepEqual(s.rows.map(r=>r.owner),expected?[expected]:[],mode)
+      const result=query(s,null,{range:'all'},Date.now(),undefined,{mode:'all'})
+      assert.deepEqual(result.dshUnassigned,expected?{n:0,total:0}:{n:1,total:333})
+      assert.equal(result.total.total,expected?333:0)
+      assert.equal(result.detail.length,expected?1:0)
+      assert.equal(result.pricing.length,expected?1:0)
+      assert.equal(result.total.nano>0,!!expected)
+      assert.equal(result.total.nano,expected?quote(s.rows[0]).nano:0)
+      const card=annual(s,{mode:'all'},{list:[]},s.at)
+      assert.equal(expected?card.card.total:card.state,expected?333:'empty')
+    }
+    let last
+    const bar=watchToday({storage:{get:()=> 'en'},host:{call:(_,item)=>{last=item}}},()=>{},()=>({mode:'all'}))
+    try{
+      bar.begin()
+      bar.finish(snap,false)
+      await new Promise(resolve=>setImmediate(resolve))
+      assert.equal(last.text,expected?'Today 333 tokens':'Today 0 tokens')
+    }finally{bar.stop()}
+  }
+  return {folder,group,bot,handover,api,profile,pass,verify}
+}
+
+test('folder handover never assigns an owner-only historical chat to the ordinary folder',async t=>{
+  const {folder,bot,handover,profile,pass,verify}=folderFixture(t)
+  const handed={...folder,executionHostId:'local',botOwner:handover}
+  assert.equal((await pass()).rows[0].owner,identity('workspace','folder:x'))
+  profile(handed)
+  await verify()
+  profile(handed,undefined,{...bot,chatSessionId:'chat'})
+  await verify(identity('bot','b'))
+  for(const claim of [{...handover,botId:'deleted'},{...handover,installationId:'other'},
+    {...handover,released:true},{...handover,how:'unknown'},{}]){
+    profile({...handed,botOwner:claim},undefined,{...bot,chatSessionId:'chat'})
+    await verify()
+  }
+})
+
+for(const mode of ['full','truncated','failed']){
+  test('folder execution host overrides a historical local handle · '+mode,async t=>{
+    const {folder,group,profile,pass,verify,api}=folderFixture(t)
+    const member=identity('workspace',api.id)
+    assert.equal((await pass(mode)).rows[0].owner,member)
+    profile({...folder,executionHostId:'ssh:lab'})
+    await verify(null,mode)
+    profile(folder,{...group,connectionId:'lab'})
+    await verify(null,mode)
+    profile(folder,{...group,executionHostId:'ssh:lab'})
+    await verify(null,mode)
+    profile(folder,{...group,executionHostId:'local'})
+    await verify(member,mode)
+    profile({...folder,projectGroupId:'missing'})
+    await verify(null,mode)
+    profile(folder,group,undefined,[{id:'remote',projectGroupId:'g',connectionId:'lab'}])
+    await verify(null,mode)
+    profile(folder,group,undefined,null)
+    await verify(null,mode)
+    profile({...folder,connectionId:undefined})
+    await verify(null,mode)
+    profile(folder)
+    await verify(member,mode)
+    if(mode==='full'){
+      await verify(null,mode,{...api,hostId:'ssh:lab'})
+      await verify(member,mode,{...api,hostId:'local',projectId:undefined})
+      await verify(null,mode,{...api,projectId:'conflict'})
+      profile({...folder,connectionId:undefined})
+      await verify(member,mode,{...api,hostId:'local'})
+    }
+  })
+  for(const primary of [false,true])for(const empty of [true,false]){
+    test('default host · '+(primary?'Bot primary':'folder')+' · '+(empty?'empty':'unrelated SSH')+' · '+mode,async t=>{
+      const {folder,group,bot,profile,pass,verify,api}=folderFixture(t)
+      const b=primary?{...bot,chatSessionId:'chat',folderWorkspaceId:folder.id}:bot
+      const member=primary?identity('bot',b.id):identity('workspace',api.id)
+      const local={id:'repo',projectGroupId:group.id,path:cwd+'/local',connectionId:null}
+      const remote={id:'ssh',projectGroupId:'other',path:cwd+'-other/repo',connectionId:'lab'}
+      const groups=[{id:'other',connectionId:'lab'}]
+      profile(folder,group,b,[local],groups)
+      assert.equal((await pass(mode)).rows[0].owner,member)
+      profile(folder,group,b,empty?[]:[local,remote],groups)
+      await verify(member,mode)
+      profile(folder,group,b,empty?null:[remote],groups)
+      await verify(empty?null:member,mode)
+      profile(folder,group,b,[{...remote,projectGroupId:'g'}])
+      await verify(null,mode)
+    })
+  }
+}
+
+test('default host uses descendant groups before path scope, without inferring ownership',async t=>{
+  const {folder,group,bot,handover,profile,pass,verify,api}=folderFixture(t)
+  const member=identity('workspace',api.id)
+  const children=[{id:'child',parentGroupId:'g'},{id:'leaf',parentGroupId:'child'}]
+  const local={id:'repo',projectGroupId:'leaf',path:'D:/elsewhere',connectionId:null}
+  const ssh={id:'ssh',projectGroupId:'other',executionHostId:'ssh:lab',connectionId:null}
+  const nested={...ssh,path:'c:\\SYNTHETIC-folder\\repo'}
+  await pass()
+  for(const repos of [[nested],[{...ssh,path:cwd}],[{...ssh,projectGroupId:'leaf'}],
+    [local,{...ssh,projectGroupId:'child'}],[{id:'unknown',projectGroupId:'g'}]]){
+    profile(folder,group,bot,repos,children)
+    await verify()
+  }
+  profile(folder,group,bot,[local,nested],children)
+  await verify(member)
+  profile({...folder,folderPath:'/'},group,bot,[{...ssh,path:'/remote'}])
+  await verify()
+  profile({...folder,botOwner:handover},group,bot,[])
+  await verify()
+  profile({...folder,botOwner:handover},group,{...bot,chatSessionId:'chat'},[])
+  await verify(identity('bot','b'))
 })

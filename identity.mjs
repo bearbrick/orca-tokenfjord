@@ -1,4 +1,5 @@
 import path from 'node:path'
+import {readFileSync} from 'node:fs'
 import {readDB} from './sql.mjs'
 
 const labels={dsh:'DeepSeek',codex:'Codex',antigravity:'AGY',opencode:'OpenCode',opencode2:'OpenCode',claude:'Claude'}
@@ -82,10 +83,45 @@ function projectIds(projects,setups) {
   return {configs,repositories,blocked,isRepository,listed,repository}
 }
 
-export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessions=[],workers=[],botChats=[],
-    history=[],folders=[],incomplete=false,partial=false}) {
+// Folder host scope uses segment boundaries, including drive roots. Preserve
+// POSIX case and the Linux path inside a WSL share. Never match an owner here.
+function folderScope(value){
+  if(typeof value!=='string'||!value)return ''
+  let dir=value.normalize('NFC')
+  if(/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(dir)){
+    dir=dir.replaceAll('\\','/')
+    const wsl=dir.match(/^\/\/(?:wsl\.localhost|wsl\$)\/([^/]+)(.*)$/i)
+    dir=wsl?'//wsl/'+wsl[1].toLowerCase()+wsl[2]:dir.toLowerCase()
+  }else if(!dir.startsWith('/'))return ''
+  return dir==='/'?dir:(dir+'/').replace(/([^/])\/+/g,'$1/')
+}
+
+// workspace.list can omit folders after 500 entries. Its nullable host is
+// the folder's executionHostId, not the host inherited from a project group.
+function localFolder(f,groups,listed,children,folderRepos){
+  if(f.connectionId!=null||f.hostId!=null&&f.hostId!=='local')return false
+  if(f.executionHostId!=null)return f.executionHostId==='local'
+  const group=groups.get(f.projectGroupId)
+  if(f.projectGroupId!=null&&!group)return false
+  if(group?.connectionId!=null)return false
+  if(group?.executionHostId!=null)return group.executionHostId==='local'
+  if(listed.has('folder:'+f.id)||f.hostId==='local')return true
+  // With null connections, Orca checks repos in this group and descendants.
+  // Only if there are none can repos under the folder supply a remote host.
+  const root=folderScope(f.folderPath)
+  if(!f.localConnection||!group?.localConnection||!root||!folderRepos)return false
+  const scope=new Set([group.id])
+  for(const id of scope)for(const child of children.get(id)??[])scope.add(child)
+  const grouped=folderRepos.filter(r=>scope.has(r.projectGroupId))
+  return grouped.length?grouped.every(r=>r.local):
+    !folderRepos.some(r=>!r.local&&folderScope(r.path).startsWith(root))
+}
+
+export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessions=[],workers=[],botChats=[],ownerChats=[],
+    history=[],folders=[],folderClaims=[],projectGroups=[],folderRepos,installationId,incomplete=false,partial=false}) {
   const members=new Map(),homes=new Map(),botByFolder=new Map(),repos=new Map(),byWorkspace=new Map()
   const native=new Map(),paths=new Map(),trees=new Set(),worker=new Set(workers),chats=new Set(botChats)
+  const ownerOnly=new Set(ownerChats)
   const treePaths=new Set(),otherPaths=new Set(),folderPaths=new Set(),historical=new Set(),unknownRoots=new Set()
   // The fourth field cannot collide with a literal prefix in an opaque ID.
   const keyOf=id=>id?.config?JSON.stringify(['local','project',id.config,'config']):identity('project',id)
@@ -179,6 +215,37 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     for(const key of choices) add(byWorkspace,w.id,key)
     if(w.kind==='worktree'||choices.size) rootEvidence(sourcePath(w.path),choices,w.kind==='worktree')
   }
+  // The folder ID is an identity in its own namespace, never a path alias.
+  // A host-created folder alone does not identify the user or rule out a bot.
+  const folderIndex=new Map(),reserved=new Set(),foreign=new Set()
+  const groups=new Map(),children=new Map(),localList=new Set(),unsafe=new Set()
+  for(const g of projectGroups)if(g.id){
+    groups.set(g.id,groups.has(g.id)?null:g)
+    add(children,g.parentGroupId,g.id)
+  }
+  for(const w of workspaces){
+    // Project-backed folders carry a repo ID. The standalone folder:x
+    // namespace must not be reassigned to a colliding project.
+    if(w.kind!=='folder'||w.hostId!=null&&w.hostId!=='local'||w.projectId!=null||w.botId!=null)
+      unsafe.add(w.id)
+    else if(w.hostId==='local')localList.add(w.id)
+  }
+  for(const f of folders){
+    const ws='folder:'+f.id
+    if(folderIndex.has(ws)||!localFolder(f,groups,localList,children,folderRepos))unsafe.add(ws)
+    if(typeof f.id!=='string'||!f.id.trim()||f.botId!=null||f.creator!=='host')reserved.add(ws)
+    folderIndex.set(ws,f)
+  }
+  for(const b of bots)if(b.folderWorkspaceId)reserved.add('folder:'+b.folderWorkspaceId)
+  function reserve(s){
+    if(s.kind!=='folder'||s.host!=='local'||homes.has(s.chat)||
+       (s.context||chats.has(s.chat))&&!ownerOnly.has(s.chat))reserved.add(s.ws)
+  }
+  for(const s of folderClaims)reserve(s)
+  for(const s of sessions){
+    if(s.sid&&s.agent&&s.host!=='local')foreign.add(s.agent+'/'+s.sid)
+    if(folderIndex.has(s.ws))reserve(s)
+  }
   for(const s of sessions){
     if(!s.sid||s.host!=='local'||!s.agent||!s.chat) continue
     const ws=workspaceId(s.ws)
@@ -189,7 +256,29 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     const marked=chats.has(s.chat)||s.context
     const bot=union(home,marked?botFolder:null)
     let choices=project,why=wk?'派工 Worker 的项目':'会话工作区'
-    if(!wk&&(bot.size||marked||botFolder)){
+    const folder=folderIndex.get(ws)
+    // owner-only is an explicit principal. Context keys can coexist with it.
+    // Credit the verified workspace only, never infer a former bot's identity.
+    if(folder&&unsafe.has(ws)){
+      choices=new Set()
+      why='文件夹主机或身份不明'
+    }else if(folder?.botOwner!=null){
+      // A handover identifies the current owner, not the author of old turns.
+      // Require independent primary-chat evidence for the same local bot.
+      const claim=folder.botOwner
+      const key=identity('bot',claim.botId)
+      const verified=!partial&&!incomplete&&!wk&&!wt&&!project.size&&
+        installationId&&claim.installationId===installationId&&claim.how==='handed-over'&&
+        !claim.released&&typeof claim.botId==='string'&&(!folder.botId||folder.botId===claim.botId)&&
+        only(home)===key&&(!botFolder||only(botFolder)===key)
+      choices=verified?home:new Set()
+      why=verified?'Bot 主会话 ID':'文件夹交接身份不明'
+    }else if(folder&&!wk&&!wt&&!project.size&&!bot.size&&!partial&&!incomplete&&
+       !reserved.has(ws)&&(!marked||ownerOnly.has(s.chat))){
+      const key=register('workspace',{hostId:'local',id:ws,name:folder.name})
+      choices=new Set([key])
+      why='本机文件夹工作区'
+    }else if(!wk&&(bot.size||marked||botFolder)){
       choices=bot
       why=home?'Bot 主会话 ID':botFolder&&marked?'Bot 会话标记与文件夹 ID':marked?'Bot 文件夹身份已失效':'缺 Bot 会话标记'
       if(incomplete&&!home){choices=new Set();why='派工记录不完整'}
@@ -204,11 +293,11 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     native.get(k).set(JSON.stringify([s.chat,owner,wt]),entry)
   }
   // A native ID seen only on a different host cannot fall back to a local cwd.
-  const direct=new Map(),foreign=new Set()
-  for(const s of sessions)if(s.sid&&s.agent&&s.host&&s.host!=='local')foreign.add(s.agent+'/'+s.sid)
+  const direct=new Map()
   for(const [k,m] of native){
     const all=[...m.values()],a=all[0]
-    direct.set(k,all.every(t=>a.owner===t.owner&&a.wt===t.wt)?a:
+    const crossHost=foreign.has(k)&&members.get(a.owner)?.type==='workspace'
+    direct.set(k,!crossHost&&all.every(t=>a.owner===t.owner&&a.wt===t.wt)?a:
       {owner:null,wt:all.every(t=>t.wt),why:'原生会话映射冲突'})
   }
   function fallback(r,root,excluded){
@@ -285,8 +374,36 @@ export async function loadData(DatabaseSync,root,host,warn) {
     const rows=(domain,cols)=>db.prepare('select '+cols.split(' ').map(k=>"json_extract(j.value,'$."+k+"') as "+k).join(',')+
       ' from profile_state_documents,json_each(payload) j where domain=?').all(domain)
     data.bots=rows('bots','hostId id name chatSessionId folderWorkspaceId')
-    data.folders=rows('folderWorkspaces','id folderPath connectionId')
+    data.folders=db.prepare(`select json_extract(j.value,'$.id') id,json_extract(j.value,'$.name') name,
+      json_extract(j.value,'$.folderPath') folderPath,json_extract(j.value,'$.connectionId') connectionId,
+      json_extract(j.value,'$.hostId') hostId,json_extract(j.value,'$.botId') botId,
+      json_extract(j.value,'$.executionHostId') executionHostId,json_extract(j.value,'$.projectGroupId') projectGroupId,
+      json_type(j.value,'$.connectionId')='null' localConnection,json_extract(j.value,'$.creatorProvenance.kind') creator,
+      case when json_type(j.value,'$.botOwner')!='null' then json_object(
+        'installationId',json_extract(j.value,'$.botOwner.installationId'),'botId',json_extract(j.value,'$.botOwner.botId'),
+        'how',json_extract(j.value,'$.botOwner.how'),'released',json_extract(j.value,'$.botOwner.released')) end botOwner
+      from profile_state_documents,json_each(payload) j where domain='folderWorkspaces'`).all()
+    if(data.folders.some(f=>f.botOwner)){
+      for(const f of data.folders)if(f.botOwner)f.botOwner=JSON.parse(f.botOwner)
+      try{
+        const id=JSON.parse(readFileSync(path.join(root,'host-installation.json'),'utf8')).installationId
+        if(typeof id==='string'&&id.trim())data.installationId=id
+      }catch{} // No installation proof, no handover attribution.
+    }
+    data.projectGroups=db.prepare(`select json_extract(j.value,'$.id') id,json_extract(j.value,'$.parentGroupId') parentGroupId,
+      json_extract(j.value,'$.executionHostId') executionHostId,
+      json_extract(j.value,'$.connectionId') connectionId,json_type(j.value,'$.connectionId')='null' localConnection
+      from profile_state_documents,json_each(payload) j where domain='projectGroups'`).all()
+    if(!db.prepare("select 1 from profile_state_documents where domain='bots' and json_type(payload) in ('array','object')").get())
+      data.folders=data.folders.map(f=>({...f,creator:null}))
     data.setups=rows('projectHostSetups','projectId repoId hostId path kind')
+    if(db.prepare("select 1 from profile_state_documents where domain='repos' and json_type(payload)='array'").get()){
+      const localRepos=new Set(data.setups.filter(s=>s.hostId==='local').map(s=>s.repoId))
+      data.folderRepos=rows('repos','id projectGroupId path executionHostId connectionId').map(r=>({
+        projectGroupId:r.projectGroupId,path:r.path,local:!!r.id&&r.connectionId==null&&
+          (r.executionHostId!=null?r.executionHostId==='local':localRepos.has(r.id))
+      }))
+    }
     const projects=rows('projects','id displayName')
     for(const p of projects) if(data.setups.some(s=>s.hostId==='local'&&s.projectId===p.id))
       data.projects.push({hostId:'local',id:p.id,name:p.displayName,idSource:'config'})
@@ -296,6 +413,14 @@ export async function loadData(DatabaseSync,root,host,warn) {
   read('orchestration.db',db=>{
     data.workers=db.prepare('select distinct assignee_orca_session_id id from dispatch_contexts').all().map(r=>r.id)
     data.botChats=db.prepare('select session_id from bot_conversation_acts_for').all().map(r=>r.session_id)
+    // Older schemas have only the session marker. Do not infer an owner there.
+    const cols=new Set(db.prepare('pragma table_info(bot_conversation_acts_for)').all().map(c=>c.name))
+    if(['acts_for','triggered_by','list_holder','automation_id'].every(c=>cols.has(c))){
+      data.ownerChats=db.prepare(`select session_id from bot_conversation_acts_for
+        group by session_id having count(*)=1 and triggered_by is null and list_holder is null
+        and automation_id is null and case when json_valid(acts_for)
+          then json(acts_for)='[{"kind":"owner"}]' end`).all().map(r=>r.session_id)
+    }
     if(db.prepare("select 1 from sqlite_master where type='table' and name='worker_dispatches'").get()){
       data.dispatches=db.prepare("select distinct w.worktree_id ws from worker_dispatches w join dispatch_contexts d on d.id=w.dispatch_id where json_extract(d.host_scope,'$.kind')='local' and instr(w.worktree_id,'::')>0").all().map(r=>r.ws)
       data.history.push(...data.dispatches)
@@ -303,15 +428,24 @@ export async function loadData(DatabaseSync,root,host,warn) {
   })
   data.incomplete=!data.workers
   read('agent-session-domain.db',db=>{
+    // A retired chat can still disqualify a folder after losing its handles.
+    data.folderClaims=db.prepare(`select session_id chat,json_extract(record_json,'$.location.workspaceId') ws,
+      json_extract(record_json,'$.location.executionHostId') host,'folder' kind,
+      json_type(record_json,'$.botContextKeys')='object' context from agent_session_records
+      where json_extract(record_json,'$.location.workspaceKind')='folder'`).all()
     data.recorded=db.prepare("select distinct json_extract(record_json,'$.location.workspaceId') ws from agent_session_records where json_extract(record_json,'$.location.executionHostId')='local' and json_extract(record_json,'$.location.workspaceKind')='git-worktree'").all().map(v=>v.ws)
     data.history.push(...data.recorded)
     for(const r of db.prepare("select session_id chat,json_extract(record_json,'$.location.executionHostId') host,"+
       "json_extract(record_json,'$.location.workspaceId') ws,json_extract(record_json,'$.location.workspaceKind') kind,"+
       "json_type(record_json,'$.botContextKeys')='object' context,"+
       "coalesce(json_extract(j.value,'$.handle.agent'),json_extract(j.value,'$.handle.provider')) provider,"+
+      "json_extract(j.value,'$.handle.transport') transport,json_extract(j.value,'$.handle.nativeId') nativeId,"+
       "coalesce(json_extract(j.value,'$.handle.nativeId'),json_extract(j.value,'$.handle.threadId')) sid "+
       "from agent_session_records,json_each(record_json,'$.providerHandleChain') j").iterate()){
-      if(labels[r.provider]) data.sessions.push({...r,agent:labels[r.provider]})
+      if(r.provider==='dsh'&&(typeof r.nativeId!=='string'||!r.nativeId.trim()||
+         r.transport!=null&&r.transport!=='acp'))continue
+      const {nativeId,transport,...record}=r
+      if(labels[r.provider]) data.sessions.push({...record,agent:labels[r.provider]})
     }
   })
   if(host) for(const name of ['project','workspace']) {

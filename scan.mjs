@@ -49,8 +49,10 @@ export function discover(home,root,env,warn) {
     }
     for(const session of list(dir,true))if(session.isDirectory()){
       const base=path.join(dir,session.name)
-      const logs=list(base,true).filter(f=>f.isFile()&&/^session(?:\.v[0-9]+)?\.jsonl(?:\.zstd)?$/.test(f.name))
-      const supported=logs.filter(f=>/^session\.v4\./.test(f.name))
+      const logs=list(base,true).filter(f=>f.isFile()&&/^session(?:\.v[0-9]+)?\.jsonl(?:\.zstd?)?$/.test(f.name))
+      // An unversioned file name must still pass the strict v4 header,
+      // contiguous sequence and fork checks in dshLog.
+      const supported=logs.filter(f=>/^session(?:\.v4)?\.jsonl/.test(f.name))
       if(logs.length&&(!supported.length||logs.some(f=>Number(f.name.split('.')[1].slice(1))>4))){
         warn('DeepSeek · 不支持的会话版本')
         continue
@@ -149,7 +151,7 @@ export function ledger(warn) {
   // Missing time can be supplied by another database. A genuine conflict is permanent.
   emit.partial=(r,conflict)=>conflict?block(r,'响应计数或模型冲突'):emit(r)
   emit.parent=link
-  function finish(index,seenSessions) {
+  function finish(index,seenSessions,unassigned=new Map()) {
     settleDsh(ids)
     // Resolve only after every edge is known. Reading a grandchild first cannot
     // erase the intervening parent or transfer its replay to the wrong session.
@@ -193,7 +195,16 @@ export function ledger(warn) {
       for(const r of ids.values()){
         seenSessions[r.agent].add(r.sid)
         const {owner,wt}=index.resolve(r)
-        if(!owner){if(r.agent==='DeepSeek')warn('无唯一归属',r);continue}
+        if(!owner){
+          if(r.agent==='DeepSeek'){
+            // Diagnostics only. Retain day totals, never identifiers or prices.
+            const day=localDay(r.at),bin=unassigned.get(day)??{day,n:0,total:0}
+            bin.n++
+            bin.total+=r.total
+            unassigned.set(day,bin)
+          }
+          continue
+        }
         const {key,agent,sid,at,model,provider,total,input,output,cache,reason,
           write,hour,priceConflict,totalOnly,pricedPart,cost}=r
         rows.push({key,agent,sid,at,day:localDay(at),owner,wt,model,provider,total,

@@ -2,6 +2,8 @@ import {quote,rateId,canFill,wireNano} from './pricing.mjs'
 import {randomUUID} from 'node:crypto'
 import {localDay} from './scan.mjs'
 
+export const isMember=m=>m&&!m.missing&&['bot','project','workspace'].includes(m.type)
+
 export function restore(value,members=[]) {
   const raw=value??{rev:0,folders:[]}
   // Migrate in memory only. A successful user edit persists the canonical keys.
@@ -146,6 +148,16 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
   const {start,floor}=trackingStart(snapshot.start,tracking)
   const paused=floor==null
   const from=floor>requestedFrom?floor:requestedFrom
+  // The diagnostic is scoped to time only. Unowned events have no member
+  // or reliable worktree and never enter the pricing or grouping pipelines.
+  const dshUnassigned=paused?null:{n:0,total:0}
+  function unassigned(day,n,total){
+    if(paused||!day||day<from||to&&day>to)return
+    dshUnassigned.n+=n
+    dshUnassigned.total+=total
+    if(!Number.isSafeInteger(dshUnassigned.total))throw Error('对账失败，已停止展示')
+  }
+  for(const bin of snapshot.dshUnassigned??[])unassigned(bin.day,bin.n,bin.total)
   let unknownTime=0
   // Older panels may still request the removed scope and a later page of it.
   const legacy=q.scope==='unknown'
@@ -163,9 +175,14 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
   for(const r of snapshot.rows){
     // The scanner has already differenced, deduplicated and resolved the complete ledger.
     if(!Number.isFinite(r.at)||!r.day){unknownTime++;continue}
+    if(!r.owner){
+      // Reference scan keeps ownerless rows. Incremental snapshots omit them.
+      if(!snapshot.dshUnassigned&&r.agent==='DeepSeek'&&r.total>0)unassigned(r.day,1,r.total)
+      continue
+    }
     const person=canonical(r.owner)
     const member=members.get(person)
-    if(!member||member.missing||!['bot','project'].includes(member.type)) continue
+    if(!isMember(member)) continue
     if(paused||r.day<from||to&&r.day>to||q.worktree&&!r.wt) continue
     if(!available.has(r.agent)) available.set(r.agent,new Set())
     available.get(r.agent).add(r.model)
@@ -239,7 +256,7 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
      selected.input+selected.output!==selected.total||selected.reason>selected.output||selected.cache>selected.input)
     throw Error('对账失败，已停止展示')
   return {priceRev:prices.rev,pricing:Array.from(pricing.values(),b=>({...b,nano:wireNano(b.nano)})).sort((a,b)=>b.total-a.total),
-    state,scope,duplicates:[...duplicates],start,tracking,paused,unknownTime,from,requestedFrom,to,parts,checks:checks.size,audit,
+    state,scope,duplicates:[...duplicates],start,tracking,paused,dshUnassigned,unknownTime,from,requestedFrom,to,parts,checks:checks.size,audit,
     // byPerson includes all eligible owners before the folder/member selection.
     members:Array.from(members.values(),m=>m.type==='project'&&m.historical?{...m,hasUsage:byPerson.get(m.key)?.total>0}:m),
     pending:[...pending].map(([key,choices])=>({key,choices})),ambiguousScope:candidates(scope).length>1,

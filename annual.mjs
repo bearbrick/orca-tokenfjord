@@ -1,5 +1,5 @@
 import {localDay} from './scan.mjs'
-import {restore,trackingStart} from './groups.mjs'
+import {isMember,restore,trackingStart} from './groups.mjs'
 import {modelKey,quote} from './pricing.mjs'
 
 // Same lifetime as the status bar. Don't mix calendar days after sleep or travel.
@@ -31,7 +31,7 @@ export function annual(s,tracking,prices,now=Date.now()){
   const from=floor>jan?floor:jan
   if(from>to)return {state:'empty'}
   const {canonical}=restore(null,s.members)
-  const owners=new Set(s.members.filter(m=>m.host==='local'&&!m.missing&&['bot','project'].includes(m.type)).map(m=>m.key))
+  const owners=new Set(s.members.filter(m=>m.host==='local'&&isMember(m)).map(m=>m.key))
   const custom=new Map(prices.list.map(p=>[p.id,p.rates]))
   const sessions=new Set(),days=new Map(),models=new Map(),hours=Array(24).fill(0)
   let total=0,unpriced=false
