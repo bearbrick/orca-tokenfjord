@@ -161,7 +161,7 @@ test('Orca adapter only uses a private temp file, accepts a first-party response
       file=args[2];body=readFileSync(file,'utf8')
       call={cmd,args,options}
       callback(reply?.ok?null:Error('PRIVATE failure'),reply?JSON.stringify(reply):'invalid','PRIVATE')
-    })
+    },{platform:'win32',env:{ORCA_USER_DATA_PATH:'D:/mock-only'}})
     const result=await client(svg)
     assert.equal(call.cmd,command)
     assert.deepEqual(call.args,['artifacts','share',file,'--json'])

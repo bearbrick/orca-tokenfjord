@@ -183,7 +183,9 @@ test('坏缓存重建，坏归档或中断不覆盖，强制全读与残留临�
   assert.equal(total(next),11)
   assert.equal(fs.existsSync(target+'.next'),false)
   const old=fs.readFileSync(target)
-  old[old.indexOf('TF04/3')+5]=50
+  const marker=old.indexOf('TF04/')
+  assert.ok(marker>=36)
+  old[marker+5]=50
   createHash('sha256').update(old.subarray(32)).digest().copy(old)
   fs.writeFileSync(target,old)
   assert.equal((await run()).metrics.logs,1)
@@ -630,13 +632,13 @@ test('OpenCode 旧补价按提供方和型号精确投影，面板回填、双�
 
 test('自定义数据根、默认目录和本地回退均从同一位置读取起点与计量并隔离缓存',async t=>{
   const {options:{home,index},file}=setup(t)
-  const roaming=path.join(home,'AppData','Roaming')
+  const config=process.platform==='win32'?'AppData/Roaming':process.platform==='darwin'?'Library/Application Support':'.config'
   const custom=path.join(home,'测试 host #1')
   const alternate=path.join(home,'other profile')
   for(const [i,[env,root]] of [
     [{ORCA_USER_DATA_PATH:custom,APPDATA:alternate},custom],
-    [{APPDATA:alternate},path.join(alternate,'orca')],
-    [{},path.join(roaming,'orca')]
+    ...(process.platform==='darwin'?[]:[[{APPDATA:alternate,XDG_CONFIG_HOME:alternate},path.join(alternate,'orca')]]),
+    [{},path.join(home,config,'orca')]
   ].entries()){
     const stats=file(path.relative(home,path.join(root,'orca-stats.json')))
     const log=file(path.relative(home,path.join(root,'codex-runtime-home/home/sessions/usage.jsonl')))

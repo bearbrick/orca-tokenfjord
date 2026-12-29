@@ -6,8 +6,8 @@ import {join} from 'node:path'
 import {cardSvg} from './cards.mjs'
 import {annual,timeZone} from './annual.mjs'
 
-export function artifactClient(command=process.env.ORCA_CLI_COMMAND,run){
-  const share=shareCli(command,run)
+export function artifactClient(command,run,options){
+  const share=shareCli(command,run,options)
   if(!share)return null
   return async svg=>{
     let dir,file,written=false,cleanup=false,result={state:'unknown'}
@@ -19,6 +19,7 @@ export function artifactClient(command=process.env.ORCA_CLI_COMMAND,run){
       await writeFile(file,html,{flag:'wx',mode:0o600})
       written=true
       const {error,stdout}=await share(file)
+      if(['ENOENT','EACCES'].includes(error?.code)&&!stdout)throw error
       const response=JSON.parse(stdout)
       const code=response.error?.code
       if(code==='artifact_sharing_disabled')result={state:'blocked'}
@@ -30,9 +31,9 @@ export function artifactClient(command=process.env.ORCA_CLI_COMMAND,run){
           result={state:'published',url:url.href}
         }
       }
-    }catch{
+    }catch(error){
       // No raw CLI diagnostics, paths or account details cross the bridge.
-      if(!written)result={state:'unavailable'}
+      if(!written||['ENOENT','EACCES'].includes(error?.code))result={state:'unavailable'}
     }finally{
       if(file)try{await unlink(file)}catch(e){if(e.code!=='ENOENT')cleanup=true}
       if(dir)try{await rmdir(dir)}catch{cleanup=true}

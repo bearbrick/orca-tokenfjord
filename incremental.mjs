@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {setImmediate as pause} from 'node:timers/promises'
-import {loadData,resolveIndex,winPath} from './identity.mjs'
+import {loadData,resolveIndex,sourcePath} from './identity.mjs'
 import {discover,ledger,readStart,localDay} from './scan.mjs'
 import {codex,claude,readLines} from './logs.mjs'
 import {readDB,agy,openCode} from './sql.mjs'
@@ -15,7 +15,7 @@ import {label,labels} from './labels.mjs'
 const agents=['Codex','AGY','Claude','OpenCode','DeepSeek']
 const dshFormat='dsh-settlements-v2'
 const id=x=>x?hash(x):undefined
-const mask={id,path:x=>id(winPath(x)),...labels}
+const mask={id,path:x=>id(sourcePath(x)),...labels}
 
 // Only stored rate keys may contain an already-masked component. A literal
 // "#..." in a source still goes through label(), so it cannot impersonate one.

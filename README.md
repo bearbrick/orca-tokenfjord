@@ -1,6 +1,6 @@
 # <img src="docs/icon.png" alt="" width="48"> TokenFjord（鲸湾）
 
-[简体中文](README.zh-CN.md) · Orca for Windows · 1.0.4
+[简体中文](README.zh-CN.md) · Orca desktop · Windows, macOS, Linux · 1.0.5
 
 Find out which project, bot or model drove a spike in token usage. TokenFjord reads local usage records, groups them by Orca identity and estimates the equivalent API cost in USD. Open the dashboard in English or Simplified Chinese. **Auto** follows the Orca language when available, otherwise the browser language. Choose **English** or **中文** in the header to save a local preference. The two views read this preference when opened. System date pickers can follow your OS language.
 
@@ -10,17 +10,21 @@ Find out which project, bot or model drove a spike in token usage. TokenFjord re
 
 ## Install from GitHub
 
-Use Orca desktop **1.4.321 or later** on Windows with the local default profile. The readers target the 1.4.321 database layout. Changes in Orca or an agent can affect coverage. Enable plugins in **Settings → Plugins**. The Orca CLI and Git must be available on the host. No build, dependency installation or API key is needed.
+Use Orca desktop **1.4.321 or later** with the local default profile. The readers target the 1.4.321 database layout. Changes in Orca or an agent can affect coverage. Enable plugins in **Settings → Plugins**. The Orca CLI and Git must be available on the host. No build, dependency installation or API key is needed.
+
+Version 1.0.5 adds macOS and Linux support and fixes attribution for POSIX paths containing `::`. The test suite ran on Windows. Tests simulated macOS and Linux with synthetic profiles. Neither desktop has been tested natively.
+
+On Linux, use `orca-ide` in place of `orca` in all examples outside an Orca terminal. The system command `orca` can start the GNOME screen reader.
 
 **Before approving**, review the [worker](worker.mjs) and the access described below. In an Orca terminal, run
 
 ```sh
-orca plugin install bearbrick/orca-tokenfjord@v1.0.4 --json
+orca plugin install bearbrick/orca-tokenfjord@v1.0.5 --json
 ```
 
 On first install, expect `approval_required` (exit 3). Check the repository, commit, publisher `bearbrick`, contributions and permissions. If you trust them, run the exact command in `error.data.command` with its approval fingerprint. Orca pins the resolved commit. **Review every update.** Updates from a version tag follow the newest version tag. An update with unchanged grants from the same repository may run new code without asking again. Inspect the changes before updating.
 
-**Updating to 1.0.4 requires fresh approval** for the new `openUsage` command and its **Today** status bar binding. Both use the official Orca CLI to open the dashboard for this installation locally. To update or uninstall, use the corresponding command.
+**Version 1.0.5 requests no additional access over 1.0.4.** If upgrading from an earlier version than 1.0.4, approve the `openUsage` command and its **Today** status bar binding. Both use the official Orca CLI to open the dashboard for this installation locally. To update or uninstall, use the corresponding command.
 
 ```sh
 orca plugin update bearbrick.tokenfjord --json
@@ -64,7 +68,7 @@ Use the share icon in either dashboard. **Fjord Leap** opens automatically. Sele
 
 **DeepSeek estimates.** The [API price snapshot](https://api-docs.deepseek.com/quick_start/pricing/) of December 27, 2026 applies to exact `deepseek-official` and `deepseek-account` routes with known cache splits and no cache writes. Per million tokens, uncached input / cache read / output cost $0.15 / $0.003 / $0.60 for `deepseek-flash` (also its documented legacy aliases `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp`) or $0.66 / $0.022 / $1.98 for `deepseek-v4-pro` off-peak. Peak rates are double. Event times in [01:00,04:00) or [06:00,10:00) UTC on weekdays use peak rates except Chinese public holidays ([2026](https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm), [2027](https://www.gov.cn/zhengce/content/202611/content_7085101.htm)). Weekends are always off-peak. Potential peak windows outside the calendar and routes with cache writes have no built-in price. An unknown cache split preserves the total without a price. These are current equivalents at settlement time, which can differ from request start, historical rates and account charges. Search, OCR and other non-token fees are excluded.
 
-**Attribution.** Native session IDs connect events to local workspaces, projects and bot chats. Dispatched workers count toward their own projects when identifiable. For sources other than dsh, without a direct mapping, only an exact, unambiguous local root can qualify. A shared name or parent directory is insufficient. Missing or conflicting evidence, deleted logs and remote-only sessions can leave gaps. Local activity outside Orca using the same root may be included.
+**Attribution.** Native session IDs connect events to local workspaces, projects and bot chats. Dispatched workers count toward their own projects when identifiable. For sources other than dsh, without a direct mapping, only an exact, unambiguous local root can qualify. A shared name or parent directory is insufficient. POSIX paths preserve case, including on macOS. If only a differently spelled path is available, the event may be omitted. Windows drive and UNC paths retain case-insensitive matching. A session known only on a remote host cannot use a local path as a fallback. Missing or conflicting evidence, deleted logs and remote-only sessions can leave gaps. Local activity outside Orca using the same root may be included.
 
 **Usage start.** Open **Usage start** below the filters in either view. Choose a mode and **Save**, or use **Cancel** or Esc to discard the edit. This local preference applies to both open views and survives reopening, **Reset**, refreshes and cache rebuilds.
 
@@ -80,18 +84,19 @@ Use the share icon in either dashboard. **Fjord Leap** opens automatically. Sele
 
 **The trusted worker runs with your OS account’s access.** Its two Orca grants are `workspace:read` for project and workspace lists and `storage:own` for language, groups, manual rates, the start date and the daily chart switch. These grants do not sandbox Node filesystem access. Local usage and previews work offline.
 
-- **Open dashboard** — The new workspace command and status bar binding require approval on update. Activating either runs the bundled CLI locally to open this installation’s `usage` panel. No counts or files are sent.
+- **Open dashboard** — Version 1.0.4 introduced the workspace command and status bar binding. Activating either runs the bundled CLI locally to open this installation’s `usage` panel. No counts or files are sent.
+- **CLI availability** — The worker uses the host launcher or its bundled entry point. It never searches PATH for Orca. Linux accepts the current profile’s Orca shim or an official `orca-ide` path. If the CLI is missing, use the whale tail to open the sidebar. Local statistics, previews and PNG export work independently of the CLI.
 - **Public sharing** — Only after explicit confirmation does the CLI publish a standalone HTML file containing the card via the current Orca account, subject to device and team policy. The worker removes its temporary file after the command. Orca manages publication records. If the launcher is unavailable, save the PNG instead.
 
 - **Background activity.** While enabled, Orca keeps the worker running even with both views closed. It scans on startup, checks local changes about every five minutes and rechecks at local midnight or after waking past a refresh. It shares the panel scan queue, reuses unchanged data and skips unnecessary cache writes. Readings expire after ten minutes. Automatic retries pause after three consecutive scan or cache failures. Use **Refresh** to retry. Disable the plugin to stop background activity.
-- The worker uses `ORCA_USER_DATA_PATH` or, by default, `%APPDATA%\orca`. It reads local stats and opens `profiles/local-default/profile-state.db`, `orchestration.db` and `agent-session-domain.db` read-only to match identities. It checks supported agent directories under the user profile (`.codex`, `.claude`, `.gemini/antigravity-cli`, `.local/share/opencode`, `.dsh/sessions`) and in Orca-managed account directories. Custom paths only apply if the worker receives the corresponding environment variable. The [Orca 1.4.321 worker allowlist](https://github.com/stablyai/orca/blob/c1a350d99a4b432f682ab13b661423512e06d585/src/main/plugins/workers/parent-process/plugin-worker-env.ts#L50-L119) excludes `DSH_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_DATA_HOME` and `OPENCODE_DB`. Setting `DSH_HOME` in a terminal therefore does not redirect the desktop plugin. Where passed through, `DSH_HOME` must be absolute. No credentials file is needed. See [discovery](scan.mjs) and [identity matching](identity.mjs).
+- The worker prefers the host’s `ORCA_USER_DATA_PATH`. The defaults are `%APPDATA%\orca` on Windows, `~/Library/Application Support/orca` on macOS and `$XDG_CONFIG_HOME/orca` or `~/.config/orca` on Linux. It reads local stats and opens `profiles/local-default/profile-state.db`, `orchestration.db` and `agent-session-domain.db` read-only to match identities. It checks supported agent directories under the user profile (`.codex`, `.claude`, `.gemini/antigravity-cli`, `.local/share/opencode`, `.dsh/sessions`) and in Orca-managed account directories. Custom paths only apply if the worker receives the corresponding environment variable. The [Orca 1.4.321 worker allowlist](https://github.com/stablyai/orca/blob/c1a350d99a4b432f682ab13b661423512e06d585/src/main/plugins/workers/parent-process/plugin-worker-env.ts#L50-L119) excludes `DSH_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_DATA_HOME` and `OPENCODE_DB`. Setting `DSH_HOME` in a terminal therefore does not redirect the desktop plugin. Where passed through, `DSH_HOME` must be absolute. No credentials file is needed. See [discovery](scan.mjs) and [identity matching](identity.mjs).
 - JSONL records can contain conversations. They pass through memory during parsing. The worker does not save message bodies in its index or send them to the dashboard. Names, IDs, model labels and amounts shown in your own UI can be sensitive.
 - The worker keeps a compressed index under `plugins-data/tokenfjord/<module-hash>/usage-v1.bin` relative to the Orca data directory. The directory suffix derives from the module URL, so moving a copy can trigger a fresh scan. The index contains times, model/provider labels, counts, pricing evidence, offsets and hashed identifiers. Hashing is not encryption. Treat the cache as private.
 - **Refresh** checks for changes and reuses unchanged measurements. Changed dsh logs are read again from the beginning to verify forks and retries. **Rebuild stats** asks for confirmation before rereading all local usage logs and rebuilding the usage cache. It keeps folders, settings and original logs. If a scan fails, check the displayed timestamp before relying on a previous snapshot. To clear residual cache after stopping the worker, remove only its `usage-v1.bin` and any `usage-v1.bin.next` in that directory.
 
 ## Verify a checkout
 
-From the repository root with Node.js 24.4+ and the Orca CLI, run
+The worker requires `node:sqlite` and Zstandard support for compressed logs. From the repository root with Node.js 24.4+ and the Orca CLI, run
 
 ```sh
 orca plugin validate . --json

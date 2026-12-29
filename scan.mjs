@@ -29,15 +29,16 @@ export function discover(home,root,env,warn) {
       if(f.isSymbolicLink()) warn(agent+' 跳过子链接')
     }
   }
+  const absolute=value=>path.isAbsolute(value||'')?value:undefined
   const slots=dir=>list(path.join(root,dir)).filter(x=>x.isDirectory()).map(x=>path.join(root,dir,x.name))
-  for(const p of [path.join(home,'.codex'), env.CODEX_HOME,path.join(root,'codex-runtime-home/home'),
+  for(const p of [path.join(home,'.codex'), absolute(env.CODEX_HOME),path.join(root,'codex-runtime-home/home'),
     ...slots('codex-accounts').map(d=>path.join(d,'home'))].filter(Boolean))
     for(const folder of ['sessions','archived_sessions']) visit('Codex',path.join(p,folder),/\.jsonl(?:\.zst)?$/)
   for(const p of [path.join(home,'.gemini/antigravity-cli'),...slots('agy-sessions')])
     visit('AGY',path.join(p,'conversations'),/^[\da-f-]{36}\.db$/i,false)
-  for(const p of [path.join(home,'.claude'),env.CLAUDE_CONFIG_DIR].filter(Boolean))
+  for(const p of [path.join(home,'.claude'),absolute(env.CLAUDE_CONFIG_DIR)].filter(Boolean))
     visit('Claude',path.join(p,'projects'),/\.jsonl$/)
-  const dsh=path.join(path.isAbsolute(env.DSH_HOME||'')?env.DSH_HOME:path.join(home,'.dsh'),'sessions')
+  const dsh=path.join(absolute(env.DSH_HOME)||path.join(home,'.dsh'),'sessions')
   for(const project of list(dsh,true)){
     if(!project.isDirectory())continue
     const dir=path.join(dsh,project.name)
@@ -57,7 +58,7 @@ export function discover(home,root,env,warn) {
       for(const f of supported)files.push({agent:'DeepSeek',file:path.join(base,f.name)})
     }
   }
-  const odir=path.join(env.XDG_DATA_HOME||path.join(home,'.local/share'),'opencode')
+  const odir=path.join(absolute(env.XDG_DATA_HOME)||path.join(home,'.local/share'),'opencode')
   visit('OpenCode',odir,/^opencode.*\.db$/i,false)
   for(const slot of slots('managed-data-accounts/opencode'))
     visit('OpenCode',path.join(slot,'data/opencode'),/^opencode.*\.db$/i,false)

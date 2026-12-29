@@ -3,6 +3,15 @@ import {readDB} from './sql.mjs'
 
 const labels={dsh:'DeepSeek',codex:'Codex',antigravity:'AGY',opencode:'OpenCode',opencode2:'OpenCode',claude:'Claude'}
 export const identity=(type,id,host='local')=>JSON.stringify([host,type,id])
+// Keep the two namespaces distinct. A backslash in a POSIX name is literal.
+// Never collapse ".." across a possible symlink to manufacture an owner.
+export function sourcePath(value) {
+  if(typeof value!=='string'||value.includes('\0'))return ''
+  if(!value.startsWith('/')||process.platform==='win32'&&value.startsWith('//'))return winPath(value)
+  if(value.split('/').includes('..'))return ''
+  return path.posix.normalize(value).replace(/\/$/,'')
+}
+
 export function winPath(value) {
   if(typeof value!=='string'||!value||value.includes('\0')) return ''
   const s=value.replaceAll('/','\\').replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i,'')
@@ -20,15 +29,18 @@ const union=(...sets)=>new Set(sets.flatMap(s=>s?[...s]:[]))
 const only=set=>set?.size===1?[...set][0]:null
 const uuid=id=>typeof id==='string'&&/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)
 const repoId=id=>uuid(id)?id.toLowerCase():id
+const workspaceSeparator=id=>typeof id==='string'?id.indexOf('::'):-1
 function workspaceId(id){
-  const sep=typeof id==='string'?id.indexOf('::'):-1
+  const sep=workspaceSeparator(id)
   return sep>0?repoId(id.slice(0,sep))+id.slice(sep):id
 }
 function splitWorkspace(ws) {
-  // Some older folder projects include a third, non-path workspace identity.
-  const [repo,dir,suffix,extra]=String(ws||'').split('::')
-  if(extra!=null||suffix!=null&&!/^workspace:[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(suffix)) return {}
-  const root=winPath(dir)
+  const sep=workspaceSeparator(ws)
+  if(sep<=0)return {}
+  // Orca keeps the suffix in the workspace ID. Strip it only for path evidence.
+  const repo=ws.slice(0,sep),dir=ws.slice(sep+2).replace(/::workspace:[0-9a-f-]{36}$/,'')
+  const root=sourcePath(dir)
+  if(dir.includes('::')&&!root.startsWith('/'))return {} // Literal :: is POSIX-only.
   return root&&/^[a-z0-9_.-]+$/i.test(repo)?{repo:repoId(repo),root}:{}
 }
 
@@ -118,16 +130,16 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     const repo=repoId(p.repoId)
     const owner=blocked.has(repo)?null:known(configs.get(p.projectId)??p.projectId)
     add(repos,repo,owner)
-    const root=winPath(p.path)
+    const root=sourcePath(p.path)
     if(root) otherPaths.add(root)
     rootEvidence(root,new Set(owner?[owner]:[]))
   }
   for(const p of projects) if(p.hostId==='local'){
     for(const repo of p.sourceRepoIds||[]) add(repos,repoId(repo),known(listed(p)))
-    if(p.path) rootEvidence(winPath(p.path),new Set([known(listed(p))].filter(Boolean)))
+    if(p.path) rootEvidence(sourcePath(p.path),new Set([known(listed(p))].filter(Boolean)))
   }
   for(const f of folders) if(!f.connectionId){
-    const root=winPath(f.folderPath)
+    const root=sourcePath(f.folderPath)
     if(!root) continue
     const keys=botByFolder.get('folder:'+f.id)
     if(keys) {folderPaths.add(root);rootEvidence(root,keys)}
@@ -140,7 +152,7 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     if(repo) add(repos,repo,workspaceOwner(w))
   }
   for(const [repo,keys] of repos) if(keys.size>1) blocked.add(repo)
-  for(const s of setups) if(s.hostId==='local'&&blocked.has(repoId(s.repoId))) unknownRoots.add(winPath(s.path))
+  for(const s of setups) if(s.hostId==='local'&&blocked.has(repoId(s.repoId))) unknownRoots.add(sourcePath(s.path))
   // All local recorded workspaces, including records with an empty providerHandleChain.
   // Historical repositories never inherit another project's membership on path reuse.
   const recorded=new Set(history.map(workspaceId))
@@ -152,7 +164,7 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     trees.add(id)
     if(blocked.has(repo)){unknownRoots.add(root);treePaths.add(root);continue}
     if(!repos.has(repo)&&!partial&&uuid(repo)){
-      const key=register('project',{id:'archive:'+repo,hostId:'local',name:'历史仓库 · '+path.win32.basename(root)},true)
+      const key=register('project',{id:'archive:'+repo,hostId:'local',name:'历史仓库 · '+(root.startsWith('/')?path.posix:path.win32).basename(root)},true)
       add(repos,repo,key);historical.add(key)
     }
     const choices=repos.get(repo)||new Set()
@@ -161,11 +173,11 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
   }
   for(const w of local) {
     if(w.kind==='worktree') trees.add(w.id)
-    if(blocked.has(splitWorkspace(w.id).repo)){unknownRoots.add(winPath(w.path));continue}
+    if(blocked.has(splitWorkspace(w.id).repo)){unknownRoots.add(sourcePath(w.path));continue}
     const owner=workspaceOwner(w)
     const choices=union(repos.get(splitWorkspace(w.id).repo),owner?[owner]:[])
     for(const key of choices) add(byWorkspace,w.id,key)
-    if(w.kind==='worktree'||choices.size) rootEvidence(winPath(w.path),choices,w.kind==='worktree')
+    if(w.kind==='worktree'||choices.size) rootEvidence(sourcePath(w.path),choices,w.kind==='worktree')
   }
   for(const s of sessions){
     if(!s.sid||s.host!=='local'||!s.agent||!s.chat) continue
@@ -191,26 +203,34 @@ export function resolveIndex({bots=[],projects=[],workspaces=[],setups=[],sessio
     const entry={owner,why,wt,chat:s.chat,worker:wk}
     native.get(k).set(JSON.stringify([s.chat,owner,wt]),entry)
   }
-  const direct=new Map()
+  // A native ID seen only on a different host cannot fall back to a local cwd.
+  const direct=new Map(),foreign=new Set()
+  for(const s of sessions)if(s.sid&&s.agent&&s.host&&s.host!=='local')foreign.add(s.agent+'/'+s.sid)
   for(const [k,m] of native){
     const all=[...m.values()],a=all[0]
     direct.set(k,all.every(t=>a.owner===t.owner&&a.wt===t.wt)?a:
       {owner:null,wt:all.every(t=>t.wt),why:'原生会话映射冲突'})
   }
-  const fallback=(r,root)=>r.agent==='DeepSeek'?{owner:null,wt:false,why:'缺少本机原生会话映射'}:byPath(r,root)
+  function fallback(r,root,excluded){
+    if(r.agent==='DeepSeek')return {owner:null,wt:false,why:'缺少本机原生会话映射'}
+    if(excluded.has(r.agent+'/'+r.sid))return {owner:null,wt:false,why:'非本机会话'}
+    return byPath(r,root)
+  }
   function resolve(r){
-    return direct.get(r.agent+'/'+r.sid)??fallback(r,winPath(r.cwd))
+    return direct.get(r.agent+'/'+r.sid)??fallback(r,sourcePath(r.cwd),foreign)
   }
   function masked(hash){
     const lookup=new Map(),roots=new Map()
-    for(const [k,v] of direct){
+    const key=k=>{
       const i=k.indexOf('/')+1
-      lookup.set(k.slice(0,i)+hash(k.slice(i)),v)
+      return k.slice(0,i)+hash(k.slice(i))
     }
+    const excluded=new Set([...foreign].map(key))
+    for(const [k,v] of direct)lookup.set(key(k),v)
     for(const root of union(paths.keys(),treePaths,folderPaths,unknownRoots,otherPaths))
       if(root)roots.set(hash(root),root)
     return {members:[...members.values()],native:lookup,resolve:r=>
-      lookup.get(r.agent+'/'+r.sid)??fallback(r,r.cwd?(roots.get(r.cwd)??'<unknown>'):'')}
+      lookup.get(r.agent+'/'+r.sid)??fallback(r,r.cwd?(roots.get(r.cwd)??'<unknown>'):'',excluded)}
   }
   function byPath(r,root){
     const choices=paths.get(root)
@@ -271,7 +291,7 @@ export async function loadData(DatabaseSync,root,host,warn) {
     for(const p of projects) if(data.setups.some(s=>s.hostId==='local'&&s.projectId===p.id))
       data.projects.push({hostId:'local',id:p.id,name:p.displayName,idSource:'config'})
     for(const w of db.prepare("select json_extract(part_key,'$[0]') id,json_extract(payload,'$.hostId') hostId,json_extract(payload,'$.projectId') projectId from profile_state_document_parts where domain='worktreeMeta'").all())
-      data.workspaces.push({...w,kind:'worktree',path:w.id.split('::')[1]})
+      data.workspaces.push({...w,kind:'worktree',path:splitWorkspace(w.id).root})
   })
   read('orchestration.db',db=>{
     data.workers=db.prepare('select distinct assignee_orca_session_id id from dispatch_contexts').all().map(r=>r.id)

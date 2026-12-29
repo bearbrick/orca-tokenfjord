@@ -61,7 +61,7 @@ async function pair(t,key='bearbrick.tokenfjord'){
     return handlers[k](v)
   }}
   const env={ORCA_CLI_COMMAND:'D:/mock/orca.exe',ORCA_USER_DATA_PATH:'D:/mock'}
-  const open=usageClient(manifest,{env,root:'D:/mock/plugins/'+key+'/'+'a'.repeat(64),run:(_,args,options,cb)=>{
+  const open=usageClient(manifest,{platform:'win32',env,root:'D:/mock/plugins/'+key+'/'+'a'.repeat(64),run:(_,args,options,cb)=>{
     opens.push(args)
     cb(null,JSON.stringify({ok:true,result:{kind:'panel',panelId:'usage',pluginKey:key}}))
   }})

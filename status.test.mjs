@@ -49,7 +49,7 @@ const success=pluginKey=>JSON.stringify({ok:true,result:{kind:'panel',pluginKey,
 
 test('today uses the workspace command in every state, without a panel RPC, scan or filter edit',async t=>{
   const calls=[]
-  const client=usageClient(manifest,{root:install,env,run:(cmd,args,options,cb)=>{
+  const client=usageClient(manifest,{platform:'win32',root:install,env,run:(cmd,args,options,cb)=>{
     calls.push({cmd,args,options})
     cb(null,success('bearbrick.tokenfjord'))
   }})
@@ -101,10 +101,10 @@ test('open only the owning install, with the bundled launcher or the host resour
   const run=(cmd,args,options,cb)=>{calls.push([cmd,args[2]]);cb(null,success(args[2]))}
   const old={ORCA_USER_DATA_PATH:profile,ORCA_APP_RESOURCES_PATH:'D:\\Orca & Co\\resources'}
   for(const [root,config] of [[install,old],[install.replace('bearbrick.','local.'),env],['D:\\src\\tokenfjord',env]]){
-    assert.equal(await usageClient(manifest,{root,env:config,run})(),true)
+    assert.equal(await usageClient(manifest,{platform:'win32',root,env:config,run})(),true)
   }
   assert.deepEqual(calls,[[command,'bearbrick.tokenfjord'],[command,'local.tokenfjord'],[command,'local.tokenfjord']])
-  const client=(root,config=env,m=manifest)=>usageClient(m,{root,env:config,resources:null,run})
+  const client=(root,config=env,m=manifest)=>usageClient(m,{platform:'win32',root,env:config,resources:null,run})
   for(const root of [install+'\\nested',install.slice(0,-1),install.replace('bearbrick','other'),
     install.replace(profile,'E:\\Elsewhere'),'relative'])assert.equal(client(root),null)
   for(const path of [undefined,'','orca','orca.exe','C:\\temp\\orca.cmd','D:\\other.exe']){
@@ -144,7 +144,7 @@ test('failed CLI requests are sanitized, never retried automatically and recover
     [Error('ENOENT private')],[Error('timeout private')],[null,'private'],
     [null,success('local.tokenfjord')],[null,success('bearbrick.tokenfjord')]
   ]
-  const client=usageClient(manifest,{root:install,env,run:(_cmd,_args,_opts,cb)=>cb(...replies.shift())})
+  const client=usageClient(manifest,{platform:'win32',root:install,env,run:(_cmd,_args,_opts,cb)=>cb(...replies.shift())})
   const h=harness(t,Date.now(),false,client),click=h.commands.get('openUsage')
   for(let i=5;i>0;i--){
     await assert.rejects(click(),{message:'Open TokenFjord from the right sidebar.'})

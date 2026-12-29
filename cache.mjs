@@ -4,14 +4,22 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {deflateRawSync,inflateRawSync} from 'node:zlib'
 
-const limit=64*1024**2,version='TF04/3',file='usage-v1.bin'
+// Older POSIX entries omitted cwd hashes. Leave the Windows format intact.
+const limit=64*1024**2,version=process.platform==='win32'?'TF04/3':'TF04/4',file='usage-v1.bin'
 export const hash=s=>createHash('sha256').update(String(s)).digest('base64url').slice(0,27)
 const checksum=data=>createHash('sha256').update(data).digest()
 
-export function dataRoot(env,home){
-  const roaming=env.APPDATA||(home&&path.join(home,'AppData/Roaming'))
-  const base=env.ORCA_USER_DATA_PATH||(roaming&&path.join(roaming,'orca'))
-  return base&&path.isAbsolute(base)?base:null
+export function dataRoot(env,home,platform=process.platform){
+  const windows=platform==='win32',p=windows?path.win32:path.posix
+  let base=env.ORCA_USER_DATA_PATH
+  if(!base){
+    let config
+    if(windows)config=env.APPDATA||(home&&p.join(home,'AppData/Roaming'))
+    else if(platform==='darwin')config=home&&p.join(home,'Library/Application Support')
+    else config=p.isAbsolute(env.XDG_CONFIG_HOME||'')?env.XDG_CONFIG_HOME:home&&p.join(home,'.config')
+    if(config)base=p.join(config,'orca')
+  }
+  return base&&!base.includes('\0')&&p.isAbsolute(base)?base:null
 }
 
 // A Git install and a folder install can have different workers on the same host.
