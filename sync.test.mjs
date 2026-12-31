@@ -21,7 +21,7 @@ function frame(host,wide){
       get selectedIndex(){
         return id==='scope'&&this.value.startsWith('g-')&&!this.innerHTML.includes(this.value)?-1:0
       },
-      addEventListener(){},append(){},focus(){},removeAttribute(){},contains(){return false},
+      events:{},addEventListener(k,f){this.events[k]=f},append(){},focus(){},removeAttribute(){},contains(){return false},
       showModal(){this.open=true},close(){this.open=false},checkValidity(){return true},
       setAttribute(k,v){this[k]=v},querySelector:node,querySelectorAll(){return []}
     })
@@ -36,6 +36,7 @@ function frame(host,wide){
       get filters(){return JSON.stringify(q)},
       get values(){return [last.total.unpriced,last.total.nano,last.state.folders.length]},
       get prefs(){return [locale,hideEmptyDays]},
+      get mode(){return dailyMode},
       get revisions(){return [draft?.rev,pendingRate?.rev]}})
   `,{document,window:{orca,addEventListener(){}},NodeFilter:{},ResizeObserver:class{observe(){}},
     clearTimeout(){},setTimeout(){}})
@@ -88,6 +89,37 @@ function editRate(page){
   page.rate()
   page.$('fields').querySelectorAll=()=>[3,.15,15,0].map(valueAsNumber=>({valueAsNumber}))
 }
+
+test('time is the default, chart preferences sync without view requests, and pins are local',async t=>{
+  const {side,wide,calls,scans,storage,mount}=await pair(t)
+  const tap=dataset=>wide.$('daily').onclick({target:{closest:()=>({dataset})}})
+  assert.equal(side.mode,'time')
+  assert.equal(wide.mode,'time')
+  await tap({period:'0'})
+  assert.equal(wide.$('daily').dataset.highlight,0)
+  assert.equal(side.$('daily').dataset.highlight,undefined)
+  await tap({hour:'12',period:'2'})
+  assert.match(wide.$('facts').innerHTML,/12:00–13:00/)
+  const target={dataset:{hour:'7'},closest(){return this}}
+  wide.$('daily').events.focusin({target,type:'focusin'})
+  assert.match(wide.$('facts').innerHTML,/07:00–08:00/)
+  wide.$('daily').events.focusout({target,type:'focusout'})
+  assert.match(wide.$('facts').innerHTML,/12:00–13:00/)
+  assert.equal(typeof wide.$('daily').events.pointerover,'function')
+  assert.equal(typeof wide.$('daily').events.pointerout,'function')
+  await tap({mode:'type'})
+  await flush()
+  assert.equal(await storage.get('dailyMode.v1'),'type')
+  assert.equal(side.mode,'type')
+  assert.equal(wide.mode,'type')
+  assert.deepEqual([calls.length,scans.length],[0,0])
+  const fresh=mount(true)
+  await flush()
+  assert.equal(fresh.mode,'type')
+  await storage.set('dailyMode.v1','invalid')
+  await flush()
+  assert.equal(side.mode,'time')
+})
 function editFolder(page){
   page.openFolder()
   page.$('name').value='Demo group'

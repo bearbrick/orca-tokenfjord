@@ -27,45 +27,100 @@ function metric(t){
     return `<div class="metric" title="${n!=null&&t.n?num(n)+(x!=null?' / '+num(x):''):tr("无可用值")}">${icon(i)}<div><strong>${value}</strong><small>${name}</small></div></div>`
   }).join('')}</section><p class="note">${tr("总量 = 输入（含缓存读写）＋ 输出（含可识别的推理）。")}${t.unknownReason?tr("部分来源不拆分推理，计入普通输出。"):''}${tr("按本机事件日统计。")}</p>`
 }
-const hideEmptyKey='hideEmptyDays.v1'
-let hideEmptyDays=false
+const hideEmptyKey='hideEmptyDays.v1',modeKey='dailyMode.v1'
+let hideEmptyDays=false,dailyMode='time',previousRange=null
+let highlight=null,pinned=null
+const clock=h=>String(h).padStart(2,'0')+':00'
+const interval=(h,width=1)=>clock(h)+'–'+clock(h+width)
+const periods=[0,6,12,18].map(h=>interval(h,6))
+const peakIndex=values=>values.indexOf(Math.max(...values))
+function percentage(n,total){
+  if(n&&n/total<.0001)return '＜0.01%'
+  return Number((100*n/total).toFixed(2))+'%'
+}
 function chart(r){
-  return `<div class="box"><div class="line"><div class="tools"><h2>${tr("每日使用量")}</h2>
-    <button type="button" role="switch" id="hideEmptyDays" aria-checked="${hideEmptyDays}" aria-controls="dailyBody"><span aria-hidden="true"></span>${tr("隐藏无用量日")}</button></div>
-    <div class="legend">${types.map((k,i)=>`<span style="--c:${colors[i]}">${tr(k)}</span>`).join('')}</div></div>
+  return `<div class="box" id="daily"><div class="dailyHead"><h2>${tr("每日使用量")}</h2>
+    <button type="button" role="switch" id="hideEmptyDays" aria-checked="${hideEmptyDays}" aria-controls="dailyBody"><span aria-hidden="true"></span>${tr("隐藏无用量日")}</button>
+    <div class="modes" role="group" aria-label="${tr("每日使用量")}"><button data-mode="type" aria-pressed="${dailyMode==='type'}">${tr("按类型")}</button><button data-mode="time" aria-pressed="${dailyMode==='time'}">${tr("按时段")}</button></div></div>
     <div id="dailyBody">${dailyBody(r)}</div></div>`
 }
+function dayLegend(r,single){
+  if(dailyMode==='type')return `<div class="legend">${types.map((k,i)=>`<span style="--c:${colors[i]}">${tr(k)}</span>`).join('')}</div>`
+  return `<div class="bands" role="group" aria-label="${tr("突出显示时段")}">${periods.map((label,i)=>{
+    const n=r.periods[i],share=percentage(n,r.total.total)
+    const detail=single?`<small>${short(n)} · ${share}</small>`:''
+    return `<button data-period="${i}" aria-pressed="${highlight===i}" title="${label} · ${num(n)} · ${share}"><span>${label}${detail}</span></button>`
+  }).join('')}</div>`
+}
+function hourInfo(r,h,now){
+  const n=r.hours[h],key=r.days[0].key
+  // Later hours can already contain usage from previous days in a range.
+  const future=!n&&key===date(now)&&h>now.getHours()&&r.total.total===r.days[0].total
+  return {n,future,label:interval(h),index:Math.floor(h/6)}
+}
+function facts(r,h=null,now=new Date()){
+  const i=highlight??peakIndex(r.periods)
+  const {n,index,label,future}=h===null?{n:r.periods[i],index:i,label:periods[i]}:hourInfo(r,h,now)
+  const share=r.days[0].total===r.total.total?tr("占全天"):tr("占总量")
+  const pct=`<b>${percentage(n,r.total.total)}</b>`
+  return `<span data-period="${index}" title="${num(n)}">${label} ${future?tr("尚未到达"):
+    `<strong>${short(n)}</strong> <span class="share">${en()?pct+' '+share:share+' '+pct}</span>`}</span>`
+}
+function hourly(r,active){
+  const top=peakIndex(r.hours),max=r.hours[top],now=new Date()
+  const scope=active===1?dayLabel(r.days[0].key):num(active)+tr(" 个用量日合计")
+  const buttons=r.hours.map((_,h)=>{
+    const {n,index,label,future}=hourInfo(r,h,now)
+    const text=label+' · '+(future?tr("尚未到达"):num(n)+(en()?' tokens':' Token')+' · '+percentage(n,r.total.total))
+    return `<button data-hour="${h}" data-period="${index}" aria-pressed="${h===pinned}" aria-label="${text}" title="${text}" ${future?'class="future"':''}><i style="height:${96*n/max}%"></i></button>`
+  })
+  return `<div class="hourHead"><h3>${scope} · ${tr("小时分布")}</h3><div id="facts" aria-live="polite">${facts(r,pinned,now)}</div></div>
+    <div id="hours" role="group" aria-label="${tr("小时分布")}">${buttons.join('')}</div>
+    <div class="ticks" aria-hidden="true">${[0,6,12,18,24].map(h=>`<span>${clock(h)}</span>`).join('')}</div>
+    <div class="hourFoot"><strong title="${num(max)}">${tr("用量高峰")} ${interval(top)} · ${short(max)} ${en()?'tokens':'Token'}</strong>
+      ${active===1?`<button data-sheet="events">${tr("查看当天明细")}</button>`:tr("点选日柱查看当天，悬停或点选小时查看用量")}</div>`
+}
 function dailyBody(r){
-  if(!r.days.length)return `<p class="note" role="status">${r.paused?tr("请选择其他统计起点，或检查本机原生统计后刷新。"):tr("此范围没有已归属的用量。请检查日期、来源或文件夹成员。")}</p>`
+  const back=previousRange?`<button id="backRange">← ${tr("返回原范围")}</button>`:''
+  if(!r.days.length)return back+`<p class="note" role="status">${r.paused?tr("请选择其他统计起点，或检查本机原生统计后刷新。"):tr("此范围没有已归属的用量。请检查日期、来源或文件夹成员。")}</p>`
   const values=new Map(r.days.map(d=>[d.key,d]))
   const peak=Math.max(1,...r.days.map(d=>d.total))
   const ordered=[...values.keys()].sort()
+  const active=ordered.filter(k=>values.get(k).total>0)
   // A valid custom limit may be centuries before the first event. Avoid rendering
   // empty centuries or dropping the latest events at the column limit.
   const span=Date.parse(r.to||ordered.at(-1))-Date.parse(r.from||ordered[0])
   const trim=span>3660*86400000
   const lo=trim?ordered[0]:r.from||ordered[0], hi=trim?ordered.at(-1):r.to||ordered.at(-1)
-  const keys=[]
-  if(hideEmptyDays){
-    // The report already applies the tracking start, date range and all filters.
-    for(const key of ordered)if(values.get(key).total>0)keys.push(key)
-  }else{
+  const keys=hideEmptyDays?active:[]
+  if(!hideEmptyDays){
     const d=new Date(lo+'T12:00:00')
     while(date(d)<=hi&&keys.length<40000){
       keys.push(date(d))
       d.setDate(d.getDate()+1)
     }
   }
-  const dense=hideEmptyDays&&keys.length>14
+  const dense=hideEmptyDays&&keys.length>14,time=dailyMode==='time'
+  const full=new Intl.DateTimeFormat(locale,{year:'numeric',month:'short',day:'numeric'})
+  const brief=new Intl.DateTimeFormat(locale,{month:'short',day:'numeric'})
   const cols=keys.map(key=>{
-    const v=values.get(key)
-    const numbers=v?[v.input-v.cache,v.output-v.reason,v.cache,v.reason]:[]
-    const tip=dayLabel(key)+(v?tr(" · 总计 ")+num(v.total)+ ' · '+priceTip(v)+'\n'+numbers.map((x,i)=>tr(types[i])+' '+num(x)).join('\n'):tr(" · 没有记录"))
-    const tick=dense?Number(key.slice(5,7))+'/'+Number(key.slice(8)):dayLabel(key,true)
-    return `<button class="day" aria-label="${esc(tip)}" data-day="${key}" title="${tip}">${v?short(v.total):'—'}<span class="money">${v?amount(v):'—'}</span><span class="pillar">${numbers.map((n,i)=>`<i style="background:${colors[i]};height:${100*n/peak}%"></i>`).join('')}</span>${tick}</button>`
+    const v=values.get(key),day=new Date(key+'T12:00:00')
+    const numbers=!v?[]:time?v.periods:[v.input-v.cache,v.output-v.reason,v.cache,v.reason]
+    const parts=numbers.map((x,i)=>time?periods[i]+' · '+num(x)+(v.total?' · '+percentage(x,v.total):''):tr(types[i])+' '+num(x))
+    const tip=full.format(day)+(v?tr(" · 总计 ")+num(v.total)+' · '+priceTip(v)+'\n'+parts.join('\n'):tr(" · 没有记录"))
+    const tick=dense?Number(key.slice(5,7))+'/'+Number(key.slice(8)):brief.format(day)
+    const stack=numbers.map((n,i)=>time?
+      `<i data-period="${i}" title="${tick} · ${parts[i]}" style="height:${100*n/peak}%"></i>`:
+      `<i style="background:${colors[i]};height:${100*n/peak}%"></i>`).join('')
+    return `<button class="day" aria-label="${esc(tip)}" data-day="${key}" title="${esc(tip)}">${v?short(v.total):'—'}<span class="money">${v?amount(v):'—'}</span><span class="pillar">${stack}</span>${tick}</button>`
   })
-  const hint=r.total.total?tr("点击柱形查看当天")+(r.global.unpriced?tr(" · * 仅已知小计"):''):tr("此范围内没有 Token 用量。")
-  return `<div class="plot${hideEmptyDays?' compact':''}${dense?' dense':''}" id="plot">${cols.join('')}</div><small>${dayLabel(lo)} ${tr("至")} ${dayLabel(hi)} · ${hint}</small>`
+  const hint=r.total.total?(lo===hi?'':' · '+tr("点击柱形查看当天"))+(r.global.unpriced?tr(" · * 仅已知小计"):''):' · '+tr("此范围内没有 Token 用量。")
+  const range=lo===hi?dayLabel(lo):dayLabel(lo)+' '+tr("至")+' '+dayLabel(hi)
+  const detail=time&&active.length?hourly(r,active.length):''
+  const single=time&&lo===hi&&active.length
+  return back+`<div class="${single?'singleDay':''}">${active.length?dayLegend(r,single):''}
+    <div class="plot${hideEmptyDays?' compact':''}${dense?' dense':''}" id="plot" role="group" aria-label="${tr("每日使用量")}">${cols.join('')}</div></div>
+    <small>${range}${hint}</small><small id="dayReadout"></small>${detail}`
 }
 function showLatestDay(){
   const plot=$('plot')
@@ -89,12 +144,79 @@ function showLatestDay(){
   }
   plot.scrollLeft=plot.scrollWidth
 }
-async function toggleEmptyDays(){
-  hideEmptyDays=!hideEmptyDays
+function redrawChart(){
+  if(!last||!$('dailyBody'))return
   $('hideEmptyDays').setAttribute('aria-checked',String(hideEmptyDays))
+  for(const b of $('daily').querySelectorAll('[data-mode]'))b.setAttribute('aria-pressed',String(b.dataset.mode===dailyMode))
   $('dailyBody').innerHTML=dailyBody(last)
   showLatestDay()
+}
+async function toggleEmptyDays(){
+  hideEmptyDays=!hideEmptyDays
+  redrawChart()
   try{await window.orca.storage.set(hideEmptyKey,hideEmptyDays)}catch{}
+}
+function changeMode(mode){
+  if(dailyMode===mode)return
+  dailyMode=mode
+  highlight=pinned=null
+  $('daily')?.removeAttribute('data-highlight')
+  redrawChart()
+}
+function showHour(h=pinned){
+  if($('facts'))$('facts').innerHTML=facts(last,h)
+}
+function selectPeriod(period,hour){
+  highlight=period
+  pinned=hour
+  const daily=$('daily')
+  if(period===null)daily.removeAttribute('data-highlight')
+  else daily.dataset.highlight=period
+  for(const b of daily.querySelectorAll('.bands button'))b.setAttribute('aria-pressed',String(+b.dataset.period===period))
+  for(const b of daily.querySelectorAll('[data-hour]'))b.setAttribute('aria-pressed',String(+b.dataset.hour===hour))
+  showHour()
+}
+function bindChart(){
+  const daily=$('daily')
+  if(highlight!==null)daily.dataset.highlight=highlight
+  $('hideEmptyDays').onclick=toggleEmptyDays
+  daily.onclick=async e=>{
+    const d=e.target.closest('button')?.dataset
+    if(!d)return
+    if(d.mode&&dailyMode!==d.mode){
+      changeMode(d.mode)
+      try{await window.orca.storage.set(modeKey,d.mode)}catch{}
+    }else if(d.hour!=null)selectPeriod(null,pinned===+d.hour?null:+d.hour)
+    else if(d.period!=null)selectPeriod(highlight===+d.period?null:+d.period,null)
+  }
+  const peek=e=>{
+    if(e.type==='focusin'&&e.target.dataset.day&&e.target.matches(':focus-visible'))
+      $('dayReadout').textContent=e.target.title.replaceAll('\n',' · ')
+    const b=e.target.closest('[data-hour]')
+    if(b)showHour(+b.dataset.hour)
+  }
+  const leave=e=>{
+    if(e.type==='focusout'&&e.target.dataset.day)$('dayReadout').textContent=''
+    if(e.target.closest('[data-hour]'))showHour()
+  }
+  daily.addEventListener('focusin',peek)
+  daily.addEventListener('focusout',leave)
+  daily.addEventListener('pointerover',peek)
+  daily.addEventListener('pointerout',leave)
+  daily.onkeydown=e=>{
+    if(e.key==='Escape'&&dailyMode==='time'&&last.total.total){selectPeriod(null,null);return}
+    if(!['Home','End','ArrowLeft','ArrowRight'].includes(e.key))return
+    const group=e.target.closest('[role=group]')
+    if(!group)return
+    const buttons=[...group.querySelectorAll('button:enabled')]
+    const i=buttons.indexOf(e.target)
+    if(i<0)return
+    e.preventDefault()
+    const j=e.key==='Home'?0:e.key==='End'?buttons.length-1:i+(e.key==='ArrowLeft'?-1:1)
+    buttons[j]?.focus()
+    if(buttons[j]?.dataset.mode)buttons[j].click()
+  }
+  showLatestDay()
 }
 const person=m=>(m.type==='workspace'?tr("Orca 工作区"):m.type==='bot'?'Bot':m.historical?tr("历史项目"):tr("项目"))+' · '+(m.missing?tr("成员缺失"):m.historical?m.name.replace(/^历史仓库 · /,tr("历史仓库 · ")):m.name)+' · '+m.id.slice(-8)
 const folderName=k=>k==='loose'?tr("未分组"):last.state.folders.find(f=>f.id===k)?.name
@@ -537,8 +659,7 @@ function render(data){
     chart(r)+
     `<div class="pair">${rank(tr("按模型"),r.models,'model',t.total)}${rank(tr("按成员 · Agent 小计"),r.people,'scope',t.total)}</div>
     <div class="pair">${rank(tr("按 Agent"),r.agents,'agent',t.total)}${rank(tr("同范围全部文件夹"),r.parts,'scope',r.global.total)}</div>`
-  $('hideEmptyDays').onclick=toggleEmptyDays
-  showLatestDay()
+  bindChart()
   if($('sheet').open) showSheet($('sheet').dataset.mode)
 }
 window.addEventListener('resize',()=>{if(hideEmptyDays)showLatestDay()})
@@ -579,6 +700,7 @@ async function load(refresh=false,open=false,rebuild=false){
   }
 }
 function update(patch){
+  if('range' in patch||'from' in patch||'to' in patch)pinned=null
   Object.assign(q,{offset:0},patch)
   load()
 }
@@ -586,15 +708,30 @@ $('refresh').onclick=()=>load(true)
 $('more').onclick=()=>$('rebuildDialog').showModal()
 $('closeBuild').onclick=$('cancelBuild').onclick=()=>$('rebuildDialog').close()
 $('rebuild').onclick=()=>{$('rebuildDialog').close();load(false,false,true)}
-$('reset').onclick=()=>{q=defaults();load()}
+$('reset').onclick=()=>{previousRange=highlight=pinned=null;q=defaults();load()}
 for(const k of ['worktree','agent','scope','model','from','to']){
-  $(k).onchange=()=>update({[k]:k==='worktree'?!!$(k).value:$(k).value,...(k==='agent'?{model:''}:{})})
+  $(k).onchange=()=>{
+    if(k==='from'||k==='to')previousRange=null
+    update({[k]:k==='worktree'?!!$(k).value:$(k).value,...(k==='agent'?{model:''}:{})})
+  }
 }
 document.querySelector('main').addEventListener('click',e=>{
   const d=e.target.closest('button')?.dataset
   if(!d)return
-  if(d.range) update(d.range==='custom'?{range:d.range,from:$('from').value||date(new Date()),to:$('to').value||date(new Date())}:{range:d.range})
-  if(d.day) update({range:'custom',from:d.day,to:d.day})
+  if(e.target.closest('#backRange')&&previousRange){
+    const range=previousRange
+    previousRange=null
+    update(range)
+  }
+  if(d.range){
+    previousRange=null
+    update(d.range==='custom'?{range:d.range,from:$('from').value||date(new Date()),to:$('to').value||date(new Date())}:{range:d.range})
+  }
+  if(d.day){
+    if(q.range==='custom'&&q.from===d.day&&q.to===d.day)return
+    previousRange??={range:q.range,from:q.from,to:q.to}
+    update({range:'custom',from:d.day,to:d.day})
+  }
   if(d.scope) update({scope:d.scope})
   if(d.agent) update({agent:d.agent,model:''})
   if(d.model) update({model:d.model})
@@ -688,6 +825,9 @@ async function start(){
       if(mode===$('language').value)return
       applyLanguage(mode)
       syncFilters()
+    }else if(key===modeKey){
+      changeMode(value==='type'?'type':'time')
+      return
     }else{
       if(hideEmptyDays===(value===true))return
       hideEmptyDays=value===true
@@ -695,9 +835,9 @@ async function start(){
     if(last)load()
   }
   if(!window.orca.document)window.orca.storage?.onDidChange?.(({key})=>{
-    if(key===languageKey||key===hideEmptyKey)readPreference(key)
+    if(key===languageKey||key===hideEmptyKey||key===modeKey)readPreference(key)
   })
-  await Promise.all([readPreference(languageKey),readPreference(hideEmptyKey)])
+  await Promise.all([languageKey,hideEmptyKey,modeKey].map(readPreference))
   $('language').onchange=async()=>{
     const next=$('language').value
     applyLanguage(next)

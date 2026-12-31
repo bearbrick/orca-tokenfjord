@@ -207,7 +207,7 @@ export function ledger(warn) {
         }
         const {key,agent,sid,at,model,provider,total,input,output,cache,reason,
           write,hour,priceConflict,totalOnly,pricedPart,cost}=r
-        rows.push({key,agent,sid,at,day:localDay(at),owner,wt,model,provider,total,
+        rows.push({key,agent,sid,at,day:localDay(at),localHour:new Date(at).getHours(),owner,wt,model,provider,total,
           input,output,cache,reason,write,hour,priceConflict,totalOnly,pricedPart,cost})
       }
       ids.clear()
@@ -217,6 +217,7 @@ export function ledger(warn) {
     for(const r of rows) {
       Object.assign(r,index.resolve(r))
       r.day=localDay(r.at)
+      r.localHour=new Date(r.at).getHours()
       delete r.cwd
     }
     return rows.sort((a,b)=>b.at-a.at)

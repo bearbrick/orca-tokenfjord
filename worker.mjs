@@ -99,6 +99,11 @@ export function connect(orca,build=incremental,client=artifactClient(),openUsage
     if(!snapshot) return jsonReply(status)
     try {
       const report=query(current,await read(),q,Date.now(),await prices(),await tracking())
+      // Keep the per-agent audit in the ledger. Long histories only need the
+      // verified chart fields on the wire, regardless of the display mode.
+      delete report.audit
+      report.days=report.days.map(({key,total,input,output,cache,reason,nano,unpriced,periods})=>
+        ({key,total,input,output,cache,reason,nano,unpriced,periods}))
       return jsonReply({...status,report,startUnsaved:current.startUnsaved,at:current.at,issues:current.issues,stats:current.stats})
     } catch(e) {return jsonReply({...status,error:e?.message||'操作失败，请重试'})}
   })

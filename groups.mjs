@@ -145,6 +145,8 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
   const folders=new Map(),agents=new Map(),models=new Map(),people=new Map(),days=new Map(),matrix=new Map()
   const checks=new Map(),byPerson=new Map(),global=bucket('global'),selected=bucket('selected')
   const [requestedFrom,to]=bounds(q,now), available=new Map(),detail=[]
+  // One wall-clock histogram for the entire selection, only four sums per day.
+  const hours=Array(24).fill(0)
   const {start,floor}=trackingStart(snapshot.start,tracking)
   const paused=floor==null
   const from=floor>requestedFrom?floor:requestedFrom
@@ -214,7 +216,15 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
     add(item(people,person),r,sid,price)
     add(item(agents,r.agent),r,sid,price)
     add(item(models,r.model),r,sid,price)
-    add(item(days,r.day),r,sid,price)
+    const day=item(days,r.day)
+    add(day,r,sid,price)
+    // r.hour is a Claude cache-write quantity. Use the deduplicated instant.
+    // Fall-back repeats merge into one slot. Spring-forward gaps stay zero.
+    // Keep day and hour in the same zone even while a new scan is pending.
+    const hour=r.localHour??new Date(r.at).getHours()
+    day.periods??=[0,0,0,0]
+    day.periods[Math.floor(hour/6)]+=r.total
+    hours[hour]+=r.total
     if(!matrix.has(person)) matrix.set(person,new Map())
     add(item(matrix.get(person),r.agent),r,sid,price)
   }
@@ -252,7 +262,13 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
     !Number.isSafeInteger(global[field])||global[field]!==sum(parts.map(b=>b[field]))||
     target[field]!==selected[field]||
     [agents,models,people,days].some(m=>sum([...m.values()].map(b=>b[field]))!==selected[field]))
-  if(invalid||target.sids.size!==selected.sids.size||
+  const periods=[0,0,0,0]
+  for(const day of days.values()){
+    if(sum(day.periods)!==day.total)throw Error('逐日对账失败 '+day.key)
+    day.periods.forEach((n,i)=>{periods[i]+=n})
+  }
+  if(invalid||sum(hours)!==selected.total||periods.some((n,i)=>n!==sum(hours.slice(i*6,i*6+6)))||
+     target.sids.size!==selected.sids.size||
      selected.input+selected.output!==selected.total||selected.reason>selected.output||selected.cache>selected.input)
     throw Error('对账失败，已停止展示')
   return {priceRev:prices.rev,pricing:Array.from(pricing.values(),b=>({...b,nano:wireNano(b.nano)})).sort((a,b)=>b.total-a.total),
@@ -260,7 +276,7 @@ export function query(snapshot,stored,q={},now=Date.now(),prices={rev:0,list:[]}
     // byPerson includes all eligible owners before the folder/member selection.
     members:Array.from(members.values(),m=>m.type==='project'&&m.historical?{...m,hasUsage:byPerson.get(m.key)?.total>0}:m),
     pending:[...pending].map(([key,choices])=>({key,choices})),ambiguousScope:candidates(scope).length>1,
-    total:pack(selected),global:pack(global),agents:rank(agents),models:rank(models),days:rank(days),
+    total:pack(selected),global:pack(global),agents:rank(agents),models:rank(models),days:rank(days),hours,periods,
     people:rank(people).map(b=>({...b,agents:rank(matrix.get(b.key)||new Map())})),
     available:[...available].map(([agent,models])=>({agent,models:[...models]})),detail}
 }

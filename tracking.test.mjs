@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {firstDay,localDay} from './scan.mjs'
+import {firstDay,localDay,ledger} from './scan.mjs'
 import {query} from './groups.mjs'
 import {connect} from './worker.mjs'
 
@@ -19,6 +19,113 @@ const snapshot={start,members,rows,at,stats:{},issues:[]}
 const all={mode:'all'}
 const custom=day=>({mode:'custom',day})
 const report=(choice,q={},now=at)=>query(snapshot,folders,{range:'all',...q},now,undefined,choice)
+
+function event(time,total,extra={}){
+  return {at:time,day:localDay(time),agent:'Claude',model:'claude-sonnet-4-6',owner:'a',wt:true,
+    input:total,cache:0,output:0,reason:0,total,sid:'one',hour:0,...extra}
+}
+const sum=a=>a.reduce((x,y)=>x+y,0)
+function reconciled(r){
+  assert.equal(r.hours.length,24)
+  assert.equal(sum(r.hours),r.total.total)
+  assert.equal(sum(r.periods),r.total.total)
+  for(const day of r.days)assert.equal(sum(day.periods),day.total)
+  for(let i=0;i<4;i++){
+    assert.equal(sum(r.hours.slice(i*6,i*6+6)),r.periods[i])
+    assert.equal(sum(r.days.map(d=>d.periods[i])),r.periods[i])
+  }
+}
+test('local hour and period boundaries follow the deduplicated event across month end',()=>{
+  const midnight=+new Date(2024,1,1)
+  const {emit,finish}=ledger(()=>{})
+  const put=(ms,n,key=String(ms))=>emit(event(midnight+ms,n,{key}))
+  put(0,2)
+  put(1,1,'duplicate')
+  put(-1,1,'duplicate')
+  for(const [hour,n] of [[6,4],[12,16],[18,64],[24,256]]){
+    put(hour*3600000-1,n)
+    put(hour*3600000,n*2)
+  }
+  const data={members,rows:finish({resolve:()=>({owner:'a',wt:true})})}
+  const get=q=>query(data,null,q,midnight,undefined,all)
+  const r=get({range:'all'})
+  reconciled(r)
+  assert.deepEqual(r.days.map(d=>[d.key,d.periods]),[
+    ['2024-02-02',[512,0,0,0]],['2024-02-01',[6,24,96,384]],['2024-01-31',[0,0,0,1]]])
+  assert.deepEqual(r.hours.filter(Boolean),[514,4,8,16,32,64,128,257])
+  const single=get({range:'custom',from:'2024-02-01',to:'2024-02-01'})
+  reconciled(single)
+  assert.deepEqual(single.periods,[6,24,96,384])
+  assert.equal(single.hours[0],2)
+  assert.equal(single.hours[23],256)
+  assert.equal(single.total.nano,1530000)
+  assert.equal(sum(r.days.map(d=>d.nano)),r.total.nano)
+})
+
+test('spring gap, fall repeat and offset midnight use local civil hours, including during zone changes',()=>{
+  const saved=process.env.TZ,zone=Intl.DateTimeFormat().resolvedOptions().timeZone
+  try{
+    process.env.TZ='America/New_York'
+    const {emit,finish}=ledger(()=>{})
+    for(const [key,iso,n] of [['a','2024-03-10T04:59Z',1],['b','2024-03-10T06:59Z',2],
+      ['c','2024-03-10T07:00Z',4],['d','2024-11-03T05:30Z',8],['e','2024-11-03T06:30Z',16]]){
+      emit(event(Date.parse(iso),n,{key}))
+    }
+    const data={members,rows:finish({resolve:()=>({owner:'a'})},{Claude:new Set()})}
+    const read=()=>query(data,null,{range:'all'},at,undefined,all)
+    const r=read()
+    reconciled(r)
+    assert.deepEqual(r.hours.slice(0,4),[0,26,0,4])
+    assert.equal(r.hours[23],1)
+    assert.deepEqual(r.days.map(d=>[d.key,d.total]),[['2024-11-03',24],['2024-03-10',6],['2024-03-09',1]])
+    process.env.TZ='Asia/Kathmandu'
+    assert.deepEqual(read().hours,r.hours)
+    const fresh=query({members,rows:[event(Date.parse('2024-11-03T18:15Z'),11)]},null,{range:'all'},at,undefined,all)
+    assert.equal(fresh.days[0].key,'2024-11-04')
+    assert.equal(fresh.hours[0],11)
+  }finally{
+    // Deleting TZ alone leaves Windows Node using the last explicit zone.
+    process.env.TZ=saved??zone
+    if(saved===undefined)delete process.env.TZ
+  }
+})
+
+test('hours cover all matching days beyond the detail page, independent of offset and price coverage',()=>{
+  const records=Array.from({length:45},(_,i)=>event(+new Date(2024,0,i+1,15),10))
+  const stamp=+new Date(2024,0,1,19)
+  records.push(...[{owner:null},{owner:'missing'},{owner:'b'},{wt:false},{model:'other'},
+    {agent:'Codex'},{at:null},{agent:'DeepSeek',owner:null}].map(x=>event(stamp,1000,x)))
+  records.push(event(stamp,5,{priceConflict:true}))
+  const get=(patch={},choice=all)=>query({members,rows:records},folders,{range:'all',scope:'g-1',worktree:true,
+    agent:'Claude',model:'claude-sonnet-4-6',...patch},at,undefined,choice)
+  const r=get()
+  reconciled(r)
+  assert.deepEqual([r.hours[15],r.hours[19],r.total.unpriced,r.detail.length,r.dshUnassigned.total],[450,5,5,30,1000])
+  assert.deepEqual(get({offset:30,scope:'a'}).hours,r.hours)
+  assert.deepEqual(get({scope:'loose'}).periods,[0,0,0,1000])
+  assert.deepEqual(get({},custom('2024-02-01')).periods,[0,0,140,0])
+  assert.deepEqual(get({agent:'none'}).hours,Array(24).fill(0))
+  assert.deepEqual(get({worktree:false}).periods,[0,0,450,1005])
+  assert.equal(get({model:'other'}).hours[19],1000)
+  assert.equal(get({agent:'Codex'}).hours[19],1000)
+})
+
+test('long history sends four counts per day and one histogram without a second scan',async t=>{
+  const api={},history=Array.from({length:3650},(_,i)=>event(+new Date(2016,0,i+1,9),1000000))
+  let scans=0
+  t.after(connect({storage:{get:k=>k==='tracking.v1'?{rev:0,mode:'all'}:undefined},panels:{handle:(k,f)=>api[k]=f}},
+    async()=>{scans++;return {members,rows:history,issues:[],stats:{},at}},null,null))
+  await api.view({open:true})
+  await new Promise(resolve=>setImmediate(resolve))
+  const r=(await api.view({range:'all'})).report
+  reconciled(r)
+  assert.equal(r.days.length,3650)
+  assert.equal(r.hours[9],3650000000)
+  assert.ok(!r.audit&&r.days.every(d=>d.periods.length===4&&!d.hours))
+  assert.ok(Buffer.byteLength(JSON.stringify(r))<800000)
+  assert.equal((await api.view({range:'custom',from:'2020-01-01',to:'2020-01-01'})).report.hours[9],1000000)
+  assert.equal(scans,1)
+})
 
 test('五个来源共用起点，按成员、分组、模型、工作树筛选和计价，排除未知归属',()=>{
   const r=report(all)

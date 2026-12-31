@@ -40,10 +40,43 @@ const draw=run([
   view.slice(view.indexOf('const esc='),view.indexOf('const applyLanguage')),
   view.slice(view.indexOf('function short'),view.indexOf('const person=')),
   view.slice(view.indexOf('const usd='),view.indexOf('function overview')),
-  "(report,hide,lang='zh-CN')=>{hideEmptyDays=hide;locale=lang;return chart(report)}"
+  "(report,hide,lang='zh-CN',mode='type')=>{hideEmptyDays=hide;locale=lang;dailyMode=mode;return chart(report)}"
 ].join('\n;'))
 const dates=html=>Array.from(html.matchAll(/data-day="([^"]+)"/g),m=>m[1])
 const day=(key,total,extra={})=>({key,total,input:total,cache:0,output:0,reason:0,nano:0,unpriced:0,...extra})
+
+test('time chart sums all active days, keeps the daily scale, and picks the earliest tied peak',()=>{
+  const days=[day('2026-03-31',60,{periods:[10,20,30,0]}),day('2026-04-02',40,{periods:[0,10,0,30]})]
+  const hours=Array(24).fill(0)
+  hours[0]=10;hours[6]=hours[13]=hours[19]=30
+  const r={from:'2026-03-30',to:'2026-04-02',days,hours,periods:[10,30,30,30],total:{total:100},global:{}}
+  const full=draw(r,false,'en-US','time'),compact=draw(r,true,'en-US','time')
+  assert.equal(dates(full).length,4)
+  assert.deepEqual(dates(compact),days.map(d=>d.key))
+  assert.equal(full.split('class="hourHead"')[1],compact.split('class="hourHead"')[1])
+  assert.equal(compact.match(/data-hour=/g).length,24)
+  assert.match(compact,/2 active days combined/)
+  assert.match(compact,/Peak hour 06:00–07:00 · 30 tokens/)
+  assert.match(compact,/06:00–12:00 <strong>30<\/strong> <span class="share"><b>30%<\/b> of total/)
+  assert.match(compact,/Apr 2 · 18:00–24:00 · 30 · 75%" style="height:50%"/)
+  const html=draw({...r,days:[],total:{total:0}},true,'zh-CN','time')
+  assert.doesNotMatch(html,/data-hour=|NaN|Infinity|用量高峰/)
+  assert.match(html,/此范围没有已归属的用量/)
+})
+
+test('only an empty later hour for today is marked upcoming',()=>{
+  const check=run(view.slice(view.indexOf('const date='),view.indexOf('function metric'))+
+    view.slice(view.indexOf('const clock='),view.indexOf('function facts'))+
+    '(r,h)=>hourInfo(r,h,new Date(2026,2,31,10,15)).future')
+  const r={days:[day('2026-03-31',10)],total:{total:10},hours:Array(24).fill(0)}
+  assert.equal(check(r,10),false)
+  assert.equal(check(r,11),true)
+  r.hours[11]=1
+  assert.equal(check(r,11),false)
+  r.days.push(day('2026-03-30',5))
+  r.total.total+=5
+  assert.equal(check(r,12),false)
+})
 
 test('daily chart compacts a sparse month by total tokens and preserves dates, amounts and bounds',()=>{
   const days=[day('2026-03-24',12,{unpriced:12}),day('2026-03-09',0),

@@ -1,6 +1,6 @@
 # <img src="docs/icon.png" alt="" width="48"> TokenFjord（鲸湾）
 
-[简体中文](README.zh-CN.md) · Orca desktop · Windows, macOS, Linux · 1.0.6
+[简体中文](README.zh-CN.md) · Orca desktop · Windows, macOS, Linux · 1.0.7
 
 Find out which project, bot or model drove a spike in token usage. TokenFjord reads local usage records, groups them by Orca identity and estimates the equivalent API cost in USD. Open the dashboard in English or Simplified Chinese. **Auto** follows the Orca language when available, otherwise the browser language. Choose **English** or **中文** in the header to save a local preference. The two views read this preference when opened. System date pickers can follow your OS language.
 
@@ -8,7 +8,7 @@ Find out which project, bot or model drove a spike in token usage. TokenFjord re
 
 *All screenshots use synthetic events and fictitious projects rendered with the plugin UI in a local browser preview.*
 
-Version 1.0.6 keeps the existing permissions and pricing.
+Version 1.0.7 adds hourly usage in both views. Permissions and pricing are unchanged.
 
 ## Install from GitHub
 
@@ -21,12 +21,12 @@ On Linux, use `orca-ide` in place of `orca` in all examples outside an Orca term
 **Before approving**, review the [worker](worker.mjs) and the access described below. In an Orca terminal, run
 
 ```sh
-orca plugin install bearbrick/orca-tokenfjord@v1.0.6 --json
+orca plugin install bearbrick/orca-tokenfjord@v1.0.7 --json
 ```
 
 On first install, expect `approval_required` (exit 3). Check the repository, commit, publisher `bearbrick`, contributions and permissions. If you trust them, run the exact command in `error.data.command` with its approval fingerprint. Orca pins the resolved commit. **Review every update.** Updates from a version tag follow the newest version tag. An update with unchanged grants from the same repository may run new code without asking again. Inspect the changes before updating.
 
-**Version 1.0.6 requests no additional access over 1.0.4.** If upgrading from an earlier version than 1.0.4, approve the `openUsage` command and its **Today** status bar binding. Both use the official Orca CLI to open the dashboard for this installation locally. To update or uninstall, use the corresponding command.
+**Version 1.0.7 requests no additional access over 1.0.4.** If upgrading from an earlier version than 1.0.4, approve the `openUsage` command and its **Today** status bar binding. Both use the official Orca CLI to open the dashboard for this installation locally. To update or uninstall, use the corresponding command.
 
 ```sh
 orca plugin update bearbrick.tokenfjord --json
@@ -41,7 +41,9 @@ The badge beside the title shows the installed manifest version. **Today** on th
 
 - **Quick check** — With a workspace open, click the **Today** icon or text, or focus it and press Enter or Space. This opens **TokenFjord** in the right sidebar. The first scan can take time. The default covers seven local calendar days including today. Returning keeps your filters while Orca retains the hidden page. You can also click the whale tail in the sidebar or run `orca plugin open bearbrick.tokenfjord --panel usage --json` for the marketplace version.
 - **Investigate a spike** — Choose **+ → TokenFjord · Wide / 宽版** in the tab bar. This opens a dashboard in an untitled editor. No file needs saving. Click a bar to inspect a day, then a model or member to narrow the results. **Details** shows individual events. **Reset** resets filters. English totals use K, M and B. Hover over a metric for its exact value.
-- **Daily usage** — Turn on **Hide inactive days** to hide only days with zero tokens under the current filters. Days with free or unpriced tokens stay visible. The switch starts off and remembers your choice locally.
+- **Daily usage** starts **By time**. Each day stacks four local periods from midnight up, with purple, blue, orange and teal marking successive six-hour blocks. Select a legend item to highlight a period, then select it again to clear. **By type** shows the original token breakdown on the same daily scale. Both views remember the mode locally.
+- **Hourly usage** sums each clock hour across all filtered days, including bars outside the visible area. The peak is the highest hourly sum, with ties going to the earliest hour. Hover, focus or tap an hour to read its count and share of the filtered total. Arrow keys move between bars. The chart uses deduplicated event times. Repeated hours at daylight saving transitions are combined, skipped hours stay empty and hatching marks upcoming hours on today’s chart.
+- Select a daily bar, segment or date to filter the dashboard to that day. In **By time**, choose **View day details** for individual events. **Back to range** restores the prior dates. Turn on **Hide inactive days** to hide only days with zero tokens under the current filters. Days with free or unpriced tokens stay visible. The switch starts off and remembers your choice locally.
 - **Compare related work** — Use **New folder** to group projects, Orca workspaces and bots. In **Manage folders**, moving a member moves its history too. Deleting a group keeps its members and usage. Groups plus **Ungrouped** cover all attributed usage. **Orca worktrees only** restricts the view to worktrees.
 
 | Agent filter and DeepSeek in the sidebar | Folders and rates |
@@ -88,7 +90,7 @@ Use the share icon in either dashboard. **Fjord Leap** opens automatically. Sele
 
 ## Access and local data
 
-**The trusted worker runs with your OS account’s access.** Its two Orca grants are `workspace:read` for project and workspace lists and `storage:own` for language, groups, manual rates, the start date and the daily chart switch. These grants do not sandbox Node filesystem access. Local usage and previews work offline.
+**The trusted worker runs with your OS account’s access.** Its two Orca grants are `workspace:read` for project and workspace lists and `storage:own` for language, groups, manual rates, the start date and daily chart preferences. These grants do not sandbox Node filesystem access. Local usage and previews work offline.
 
 - **Open dashboard** — Version 1.0.4 introduced the workspace command and status bar binding. Activating either runs the bundled CLI locally to open this installation’s `usage` panel. No counts or files are sent.
 - **CLI availability** — The worker uses the host launcher or its bundled entry point. It never searches PATH for Orca. Linux accepts the current profile’s Orca shim or an official `orca-ide` path. If the CLI is missing, use the whale tail to open the sidebar. Local statistics, previews and PNG export work independently of the CLI.
